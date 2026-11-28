@@ -76,4 +76,34 @@ describe("runGates", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(alive(child)).toBe(false);
   });
+
+  it("settles when the shell exits, though a background process holds the output", async () => {
+    const pidFile = join(repo, "bg.pid");
+    const started = Date.now();
+    const result = await run(
+      [`sleep 30 & echo $! > ${pidFile}; echo done`],
+      3_000,
+    );
+    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(result).toEqual({ ok: true });
+    const child = Number(readFileSync(pidFile, "utf8"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(alive(child)).toBe(false);
+  });
+
+  it("keeps output written just before a failing exit", async () => {
+    const result = await run([`(sleep 30) & seq 1 3; exit 1`], 3_000);
+    expect(result).toMatchObject({
+      ok: false,
+      exitCode: 1,
+      timedOut: false,
+      tail: "1\n2\n3\n",
+    });
+  });
+
+  it("clamps a timeout beyond what setTimeout takes", async () => {
+    expect(await run(["sleep 0.1"], Number.MAX_SAFE_INTEGER)).toEqual({
+      ok: true,
+    });
+  });
 });

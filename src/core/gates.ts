@@ -6,6 +6,10 @@ export const TAIL_LINES = 50;
 /** Characters kept at most, for very long lines. */
 export const TAIL_CHARS = 8_000;
 const KEEP_BYTES = 64 * 1024;
+/** setTimeout's largest delay; a larger one fires at once. */
+const MAX_DELAY_MS = 2 ** 31 - 1;
+/** Wait for the pipes after the shell exits. */
+const DRAIN_MS = 200;
 
 export type GateResult =
   | { readonly ok: true }
@@ -63,21 +67,36 @@ function runOne(command: string, { cwd, timeoutMs }: GateOptions) {
     proc.stdout.on("data", keep);
     proc.stderr.on("data", keep);
 
-    let timedOut = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
+    // A process outside the group may hold the pipes open: stop reading.
+    const stop = () => {
       killGroup(proc.pid);
-      // A process outside the group may still hold the pipes open.
       proc.stdout.destroy();
       proc.stderr.destroy();
-    }, timeoutMs);
+    };
+    let timedOut = false;
+    let drain: NodeJS.Timeout | undefined;
+    const timer = setTimeout(
+      () => {
+        timedOut = true;
+        stop();
+      },
+      Math.min(timeoutMs, MAX_DELAY_MS),
+    );
 
     proc.on("error", (error) => {
       clearTimeout(timer);
       reject(error);
     });
+    // The shell's exit ends the gate; what it left running in its group is
+    // killed, and the output already written is still read.
+    proc.on("exit", () => {
+      clearTimeout(timer);
+      killGroup(proc.pid);
+      drain = setTimeout(stop, DRAIN_MS);
+    });
     proc.on("close", (code) => {
       clearTimeout(timer);
+      clearTimeout(drain);
       resolve({
         exitCode: timedOut ? null : code,
         timedOut,
