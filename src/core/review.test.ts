@@ -246,6 +246,34 @@ describe("runReview standard", () => {
     expect(result).toMatchObject({ base: "origin/main", head: "h".repeat(40) });
   });
 
+  it("every code file over `max_diff_bytes` is verdict error, never clear, with no reviewer run", async () => {
+    const big = change("src/big.ts", "a\n", `${"x".repeat(300)}\n`);
+    const { result, reviewer } = await run({
+      diff: branch([big, DOC]),
+      config: loaded("[review]\nmodel = 'p/m'\nmax_diff_bytes = 200"),
+    });
+    expect(result.verdict).toBe("error");
+    expect(result.error).toBe(
+      "nothing reviewed: every code file is over max_diff_bytes (200 bytes)",
+    );
+    expect(result.reviewer).toEqual({ ran: false, why: "over max_diff_bytes" });
+    expect(result.selection?.code).toEqual({
+      reviewed: 0,
+      total: 1,
+      partial: true,
+    });
+    expect(reviewer.requests).toEqual([]);
+  });
+
+  it("only lockfiles, generated or skipped code is clear with no reviewer run", async () => {
+    const lock = change("pnpm-lock.yaml", "a: 1\n", "a: 2\n");
+    const { result, reviewer } = await run({ diff: branch([lock]) });
+    expect(result.classification?.tier).not.toBe("trivial");
+    expect(result.verdict).toBe("clear");
+    expect(result.reviewer).toEqual({ ran: false, why: "no code to review" });
+    expect(reviewer.requests).toEqual([]);
+  });
+
   it("names files left out for size so the reviewer may read them", async () => {
     const big = change("src/big.ts", "a\n", `${"x".repeat(300)}\n`);
     const reviewer = fakeReviewer();

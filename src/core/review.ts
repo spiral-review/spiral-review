@@ -202,6 +202,14 @@ async function review(
       verdict: "clear",
       reviewer: { ran: false, why: "trivial" },
     };
+  // Unreviewed code is never clear.
+  if (selection.included.length === 0 && selection.code.total > 0)
+    return {
+      ...outcome,
+      verdict: "error",
+      error: `nothing reviewed: every code file is over max_diff_bytes (${String(config.review.maxDiffBytes)} bytes)`,
+      reviewer: { ran: false, why: "over max_diff_bytes" },
+    };
   if (selection.included.length === 0)
     return {
       ...outcome,
