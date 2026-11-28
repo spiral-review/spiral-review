@@ -8,6 +8,11 @@ describe("cli", () => {
     expect(names).toEqual(["init", "review", "hook", "pr", "stats"]);
   });
 
+  it("review takes --base and --json", () => {
+    const review = createProgram().commands.find((c) => c.name() === "review");
+    expect(review?.options.map((o) => o.long)).toEqual(["--base", "--json"]);
+  });
+
   it("reports the package version", () => {
     expect(createProgram().version()).toBe(VERSION);
   });

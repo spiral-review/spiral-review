@@ -1,12 +1,44 @@
 import { Command } from "@commander-js/extra-typings";
+import { reviewCommand } from "./commands/review.js";
+import { withSignals } from "./commands/signals.js";
+import type { ReviewDeps } from "./core/review.js";
 import { VERSION } from "./index.js";
+
+/** The CLI's collaborators; tests replace them (ADR-001 D7). */
+export interface CliDeps {
+  readonly cwd?: string;
+  readonly out?: (text: string) => void;
+  readonly err?: (text: string) => void;
+  readonly exit?: (code: number) => void;
+  /** `runReview`'s collaborators, the reviewer factory included. */
+  readonly review?: Partial<ReviewDeps>;
+}
 
 function notImplemented(name: string): never {
   console.error(`spiral-review ${name}: not implemented yet`);
   process.exit(1);
 }
 
-export function createProgram(): Command {
+export function createProgram(deps: CliDeps = {}): Command {
+  const io = {
+    cwd: deps.cwd ?? process.cwd(),
+    out:
+      deps.out ??
+      ((text: string) => {
+        process.stdout.write(`${text}\n`);
+      }),
+    err:
+      deps.err ??
+      ((text: string) => {
+        process.stderr.write(`${text}\n`);
+      }),
+  };
+  const exit =
+    deps.exit ??
+    ((code: number) => {
+      process.exitCode = code;
+    });
+
   const program = new Command()
     .name("spiral-review")
     .description(
@@ -24,8 +56,14 @@ export function createProgram(): Command {
   program
     .command("review")
     .description("Review the current branch against its base")
-    .action(() => {
-      notImplemented("review");
+    .option("--base <ref>", "base ref (default: the remote's default branch)")
+    .option("--json", "print the result as JSON")
+    .action(async (options) => {
+      exit(
+        await withSignals((signal) =>
+          reviewCommand(options, { ...deps.review, ...io, signal }),
+        ),
+      );
     });
 
   program
