@@ -238,7 +238,7 @@ Gate: `pnpm check && pnpm build`
       Proves: PRD-001 AC8, AC8b; the verdict status `pending` first, then `success`, `failure` or `error`; the classification status `success` described like `docs · feature · standard · needs-human`; the verdict description with open, dismissed and coverage, its target the digest; one digest comment across runs; partial code coverage and a failed-open review set `needs-human`; the label added when due, never removed; a local `HEAD` other than the PR's head SHA, or no PR, posts nothing and exits non-zero with one line.
       Accept: `pnpm vitest run src/commands/pr.test.ts`
       Depends: C10, C14, C16
-- [ ] C18 — `spiral-review pr --create` opens the PR only when the review is clear or the round cap is reached
+- [x] C18 — `spiral-review pr --create` opens the PR only when the review is clear or the round cap is reached
       Proves: below the cap a blocking run, a failing gate included, pushes nothing, opens no PR, prints the findings, counts a round and exits 1; after `max_rounds` blocking runs the next opens the PR with the open findings, `needs-human` and verdict `failure`; a clear run pushes and runs `gh pr create` with `--title`, `--body-file` and the base, then does what `pr` does; a failed-open review opens it with verdict `error` and `needs-human`; with a PR already open it does what `pr` does.
       Accept: `pnpm vitest run src/commands/pr-create.test.ts`
       Depends: C17

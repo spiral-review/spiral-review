@@ -1,23 +1,23 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 C17 (PR #43)
+Updated: 2026-11-28, plan 003 C18 (PR #44)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C17 are merged (the core review path with reuse, dismissals, decisions and token caps, the digest, and the commands `review`, `dismiss` and `pr`; PRs #26–#43), plus a fix for racy reviewer tests (#31). `pr --create` is next. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C18 are merged (the core review path with reuse, dismissals, decisions and token caps, the digest, and the commands `review`, `dismiss`, `pr` and `pr --create`; PRs #26–#44), plus a fix for racy reviewer tests (#31). C19 sets this repo up to use it. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
 Run: `pnpm install && pnpm check && pnpm build`
-Expect: typecheck, lint and format check clean; `Tests  420 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
+Expect: typecheck, lint and format check clean; `Tests  433 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
 
 ## Active chunk
 
-Plan 003 C18.
+Plan 003 C19.
 
 ## Next action
 
-1. `execute-plan docs/plans/003_mvp-local-path.md merge`: the rest of plan 003. Its last chunk (C19) has an owner check.
+1. `execute-plan docs/plans/003_mvp-local-path.md merge`: C19, this repo set up to use spiral-review; it has an owner check, so its PR waits for the owner.
 2. In agentfiles: `execute-plan` runs `spiral-review pr --create` per chunk instead of `gh pr create` (once plan 003's C18 lands); `development_process.md` gains the exception that a plan change only checking chunk boxes is execution (decision log, 2026-11-28).
 3. Draft and grill PRD-002 docs review (prompt below), merge it, then plan and execute the MVP **Docs review**. Independent of plan 003.
 4. Then the remaining MVP items: user-level config (needs the repo-level config decision), `init`.
