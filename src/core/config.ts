@@ -7,6 +7,8 @@ import { isRepoPath } from "./findings.js";
 
 export const CONFIG_FILE = ".spiral-review.toml";
 export const DEFAULT_INSTRUCTIONS = "REVIEW.md";
+/** `LoadedConfig.source` when `.spiral-review.toml` is absent. */
+export const BUILT_IN_DEFAULTS = "built-in defaults";
 
 const repoPath = z
   .string()
@@ -97,6 +99,8 @@ export interface LoadedConfig {
   readonly instructionsPath: string;
   /** Its text; empty when the default file is absent. */
   readonly instructions: string;
+  /** Where the config came from: `CONFIG_FILE` or `BUILT_IN_DEFAULTS`. */
+  readonly source: string;
 }
 
 export class ConfigError extends Error {
@@ -155,9 +159,11 @@ function isMissing(error: unknown): boolean {
 /** Reads the config and instructions file from the repo `root`; throws `ConfigError`. */
 export async function loadConfig(root: string): Promise<LoadedConfig> {
   let text = "";
+  let source = CONFIG_FILE;
   try {
     text = await readFile(join(root, CONFIG_FILE), "utf8");
   } catch (error) {
+    source = BUILT_IN_DEFAULTS;
     if (!isMissing(error)) {
       throw new ConfigError(`${CONFIG_FILE}: ${String(error)}`, {
         cause: error,
@@ -174,6 +180,7 @@ export async function loadConfig(root: string): Promise<LoadedConfig> {
       instructionsPath,
       config.instructions !== undefined,
     ),
+    source,
   };
 }
 
