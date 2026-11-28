@@ -128,6 +128,55 @@ describe("upsertDigest", () => {
     });
   });
 
+  it("posts its own comment when another identity's digest can't be edited (HTTP 403)", async () => {
+    const { calls, github } = fakeGh((args) => {
+      if (args.includes("--paginate"))
+        return json([
+          [
+            { id: 2, body: `${DIGEST_MARKER}\ntheirs`, html_url: "u2" },
+            { id: 4, body: `${DIGEST_MARKER}\nours`, html_url: "u4" },
+          ],
+        ]);
+      if (args.includes("repos/{owner}/{repo}/issues/comments/2"))
+        return {
+          code: 1,
+          stdout: "",
+          stderr: "gh: Resource not accessible by integration (HTTP 403)\n",
+        };
+      return json({ id: 4, html_url: "u4" });
+    });
+    expect(await github.upsertDigest(7, body)).toBe("u4");
+    expect(
+      calls.map((c) => c.args.find((a) => a.startsWith("repos/"))),
+    ).toStrictEqual([
+      commentsPath,
+      "repos/{owner}/{repo}/issues/comments/2",
+      "repos/{owner}/{repo}/issues/comments/4",
+    ]);
+  });
+
+  it("creates the comment when the only digest can't be edited; other failures throw", async () => {
+    const forbidden = fakeGh((args) => {
+      if (args.includes("--paginate"))
+        return json([[{ id: 2, body: DIGEST_MARKER, html_url: "u2" }]]);
+      if (args.includes("--method=PATCH"))
+        return { code: 1, stdout: "", stderr: "gh: Forbidden (HTTP 403)" };
+      return json({ id: 3, html_url: "u3" });
+    });
+    expect(await forbidden.github.upsertDigest(7, body)).toBe("u3");
+    expect(forbidden.calls.at(-1)?.args[1]).toBe("--method=POST");
+
+    const failing = fakeGh((args) =>
+      args.includes("--paginate")
+        ? json([[{ id: 2, body: DIGEST_MARKER, html_url: "u2" }]])
+        : { code: 1, stdout: "", stderr: "gh: Bad Gateway (HTTP 502)" },
+    );
+    await expect(failing.github.upsertDigest(7, body)).rejects.toThrow(
+      "HTTP 502",
+    );
+    expect(failing.calls).toHaveLength(2);
+  });
+
   it("adds the marker to a body without it", async () => {
     const { calls, github } = fakeGh((args) =>
       args.includes("--paginate") ? json([[]]) : json({ id: 3, html_url: "u" }),
