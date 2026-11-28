@@ -230,7 +230,7 @@ Gate: `pnpm check && pnpm build`
       Proves: the branch against `--base` or the remote's default branch; one status line when not blocking; when blocking, each finding's ID, place, title and failure scenario, and how to verify, fix or `dismiss` it; `--json` prints the result; exit 1 on blocking, 0 on clear and on `error` (R7); the result saved under `.spiral-review/`.
       Accept: `pnpm vitest run src/commands/review.test.ts`
       Depends: C13
-- [ ] C16 — `spiral-review dismiss <id> "<reason>"` makes that finding stop blocking on the branch
+- [x] C16 — `spiral-review dismiss <id> "<reason>"` makes that finding stop blocking on the branch
       Proves: the dismissal saved for the current branch; an empty reason is an error with a non-zero exit; the next `review` of the unchanged diff runs no reviewer and doesn't block on that ID.
       Accept: `pnpm vitest run src/commands/dismiss.test.ts`
       Depends: C15

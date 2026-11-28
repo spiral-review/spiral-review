@@ -1,4 +1,5 @@
 import { Command } from "@commander-js/extra-typings";
+import { dismissCommand } from "./commands/dismiss.js";
 import { reviewCommand } from "./commands/review.js";
 import { withSignals } from "./commands/signals.js";
 import type { ReviewDeps } from "./core/review.js";
@@ -64,6 +65,15 @@ export function createProgram(deps: CliDeps = {}): Command {
           reviewCommand(options, { ...deps.review, ...io, signal }),
         ),
       );
+    });
+
+  program
+    .command("dismiss")
+    .description("Stop a finding blocking on the current branch")
+    .argument("<id>", "the finding's ID, like F-1a2b3c")
+    .argument("<reason>", "why the finding is wrong")
+    .action(async (id, reason) => {
+      exit(await dismissCommand(id, reason, io));
     });
 
   program
