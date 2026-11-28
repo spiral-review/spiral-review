@@ -1,19 +1,19 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 C12 (PR #38)
+Updated: 2026-11-28, plan 003 C13 (PR #39)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C12 are merged (config settings, branch diff, gates, kind and loop, risk tier, classification, state, reviewer diff selection, token cap, `gh` client, `runReview` with result reuse, dismissals and decisions; PRs #26–#38), plus a fix for racy reviewer tests (#31). No CLI command uses them yet. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C13 are merged (config settings, branch diff, gates, kind and loop, risk tier, classification, state, reviewer diff selection, token cap, `gh` client, `runReview` with reuse, dismissals, decisions and token caps per review and branch; PRs #26–#39), plus a fix for racy reviewer tests (#31). No CLI command uses them yet. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
 Run: `pnpm install && pnpm check && pnpm build`
-Expect: typecheck, lint and format check clean; `Tests  346 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
+Expect: typecheck, lint and format check clean; `Tests  358 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
 
 ## Active chunk
 
-Plan 003 C13.
+Plan 003 C14.
 
 ## Next action
 
