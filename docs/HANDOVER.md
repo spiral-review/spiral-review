@@ -1,6 +1,6 @@
 # Handover
 
-Updated: 2026-11-28, roadmap aligned with the development process's PR cycle and merge rule
+Updated: 2026-11-28, roadmap aligned with the PR cycle and merge rule; PRDs 003–008 planned
 
 ## Where we are
 
@@ -20,10 +20,10 @@ None.
 1. Draft and grill PRD-002 docs review (prompt below); merge it.
 2. Plan 003 for the MVP **Change classifier** (PRD-001 MVP scope with its amendment, ACs except AC4–AC7), then plan review, then execution. Thresholds, extra sensitive globs and skip globs come from `Config`; `.spiral-review.toml` and `LoadedConfig.instructionsPath` are sensitive paths; check the built-in sensitive globs cover `.claude/**`, `.opencode/**`, `.codex/**`; an `escalators` key stays a `ConfigError`.
 3. Plan and execute the MVP **Docs review** (PRD-002).
-4. Continue the ROADMAP MVP items in order: deterministic gates, `review` standard tier, Claude Code Stop hook, user-level config (needs the repo-level config decision), `init`, `pr` and `pr --create` (with the two commit statuses), `dismiss`.
-5. MVP **GitHub Action**: first settle the subscription terms and write the ADR superseding ADR-001 D5 (reviewer auth on the runner, the PR round count).
-6. After the MVP: the fast-path check; review [ADR-004](adr/ADR-004_escalator-protocol.md) (escalator protocol v1, Proposed) against a concrete escalator (e.g. Jev); accept it (status Accepted, decision log row linking it, `Made By` owner) or revise; then build Escalators.
-7. Then the merge policy PRD once its triggers hold.
+4. Continue the ROADMAP MVP items in order: deterministic gates, `review` standard tier, limits (PRD-003 first, MVP part), Claude Code Stop hook, user-level config (needs the repo-level config decision), `init`, `pr` and `pr --create` (with the two commit statuses), `dismiss`.
+5. MVP **GitHub Action**: first settle the subscription terms, write the ADR superseding ADR-001 D5, then PRD-004.
+6. After the MVP, each from its PRD ([roadmap, PRDs](ROADMAP.md#prds)): PR watch (PRD-005), review quality (PRD-006), gauntlet (PRD-007). Also the fast-path check; review [ADR-004](adr/ADR-004_escalator-protocol.md) (escalator protocol v1, Proposed) against a concrete escalator (e.g. Jev); accept it (status Accepted, decision log row linking it, `Made By` owner) or revise; then build Escalators.
+7. Then the merge policy (PRD-008) once its triggers hold.
 
 ### PRD-002 creation prompt
 
