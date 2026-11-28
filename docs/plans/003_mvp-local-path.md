@@ -222,7 +222,7 @@ Gate: `pnpm check && pnpm build`
       Proves: every run's usage, failed runs included, adds to the branch total; a branch at `max_branch_tokens` gets no reviewer run; a run is capped at the lesser of `max_tokens` and what the branch has left; a capped review is verdict `error`, `needsHuman`, one line naming the cap.
       Accept: `pnpm vitest run src/core/limits.test.ts`
       Depends: C09, C12
-- [ ] C14 — The digest renders a review result in the decision log's format, with kind and loop on its first line
+- [x] C14 — The digest renders a review result in the decision log's format, with kind and loop on its first line
       Proves: the marker; a first line with open count, tier, kind, loop, `needs-human`, coverage and commit; open findings, decisions, rejected findings with reasons, classification reasons with the config source, gates; non-blocking findings collapsed, nits past `nit_cap` only counted; "docs: not reviewed" when docs changed (AC7b); a capped or failed-open review said so; reviewer text escaped so it can't break the Markdown.
       Accept: `pnpm vitest run src/core/digest.test.ts`
       Depends: C13
