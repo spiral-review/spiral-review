@@ -1,15 +1,15 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 C01 (PR #26)
+Updated: 2026-11-28, plan 003 C03 (PR #27)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01 merged (PR #26), `parseConfig` reads `gate_timeout_ms`, the `[review]` limits and the `[tiers]` docs and loop globs (configured globs only; C04 adds the built-in defaults). No CLI command uses them yet. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01 (config settings, PR #26) and C03 (`runGates` in `src/core/gates.ts`, PR #27) are merged; C02, C07 and C10 are in progress on their own branches. No CLI command uses them yet. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
 Run: `pnpm install && pnpm check && pnpm build`
-Expect: typecheck, lint and format check clean; `Tests  96 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
+Expect: typecheck, lint and format check clean; `Tests  104 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
 
 ## Active chunk
 
@@ -44,7 +44,8 @@ In a fresh session:
 
 ## Open questions
 
-- Deferred (C01 review F1): `gate_timeout_ms` and `review.timeout_ms` accept values above 2^31-1 ms, which `setTimeout` clamps to 1 ms; clamp where the timers are made (C03, C09/C11).
+- Deferred (C01 review F1): `review.timeout_ms` accepts values above 2^31-1 ms, which `setTimeout` clamps to 1 ms; clamp where the reviewer timer is made (C09/C11). Gates already clamp.
+- Deferred (C03 review F2): a gate runs in its own session, so SIGINT/SIGTERM to spiral-review doesn't reach it; the commands (C15 onward) should kill the active gate group on those signals.
 - **Subscription terms** (roadmap): whether OpenCode Go and ChatGPT plans allow automated use in CI. Blocks the MVP GitHub Action.
 - **Repo-level config** (roadmap): if decided as leaning, the `[review]` table moves to user-level config. Don't build new code on `review.model` in `.spiral-review.toml`; the classifier is unaffected.
 - See [roadmap open questions](ROADMAP.md#open-questions).
