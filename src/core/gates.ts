@@ -29,14 +29,17 @@ export interface GateOptions {
   readonly cwd: string;
   /** Per command; the command and its children are killed past it. */
   readonly timeoutMs: number;
+  /** Aborting kills the running command's group; `runGates` then rejects with the signal's reason. */
+  readonly signal?: AbortSignal;
 }
 
-/** Runs the commands in order and stops at the first failure. Rejects only when a command can't be started. */
+/** Runs the commands in order and stops at the first failure. Rejects only when a command can't be started or on abort. */
 export async function runGates(
   commands: readonly string[],
   options: GateOptions,
 ): Promise<GateResult> {
   for (const command of commands) {
+    options.signal?.throwIfAborted();
     const run = await runOne(command, options);
     if (run.exitCode !== 0 || run.timedOut)
       return { ok: false, command, ...run };
@@ -50,7 +53,7 @@ interface Run {
   tail: string;
 }
 
-function runOne(command: string, { cwd, timeoutMs }: GateOptions) {
+function runOne(command: string, { cwd, timeoutMs, signal }: GateOptions) {
   return new Promise<Run>((resolve, reject) => {
     // Own process group, so a timeout kills the command's children too.
     const proc = spawn(command, {
@@ -83,8 +86,14 @@ function runOne(command: string, { cwd, timeoutMs }: GateOptions) {
       Math.min(timeoutMs, MAX_DELAY_MS),
     );
 
+    const abort = () => {
+      stop();
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+
     proc.on("error", (error) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
       reject(error);
     });
     // The shell's exit ends the gate; what it left running in its group is
@@ -97,6 +106,11 @@ function runOne(command: string, { cwd, timeoutMs }: GateOptions) {
     proc.on("close", (code) => {
       clearTimeout(timer);
       clearTimeout(drain);
+      signal?.removeEventListener("abort", abort);
+      if (signal?.aborted) {
+        reject(signal.reason as Error);
+        return;
+      }
       resolve({
         exitCode: timedOut ? null : code,
         timedOut,

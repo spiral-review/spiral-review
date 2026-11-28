@@ -384,6 +384,7 @@ async function check(
     gates = await (deps.runGates ?? runGateCommands)(config.gates, {
       cwd,
       timeoutMs: config.gateTimeoutMs,
+      ...(signal === undefined ? {} : { signal }),
     });
   } catch (error) {
     throw new Error(`gates: ${firstLine(error)}`, { cause: error });

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -105,5 +105,38 @@ describe("runGates", () => {
     expect(await run(["sleep 0.1"], Number.MAX_SAFE_INTEGER)).toEqual({
       ok: true,
     });
+  });
+
+  it("on abort, kills the running command's group and rejects with the reason", async () => {
+    const pidFile = join(repo, "abort.pid");
+    const controller = new AbortController();
+    const started = Date.now();
+    const result = runGates(
+      [`sleep 30 & echo $! > ${pidFile}; wait`, "touch after-abort.txt"],
+      { cwd: repo, timeoutMs: 10_000, signal: controller.signal },
+    );
+    while (!existsSync(pidFile) || readFileSync(pidFile, "utf8") === "")
+      await new Promise((r) => setTimeout(r, 10));
+    const reason = new Error("interrupted");
+    controller.abort(reason);
+    await expect(result).rejects.toBe(reason);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    const child = Number(readFileSync(pidFile, "utf8"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(alive(child)).toBe(false);
+    expect(existsSync(join(repo, "after-abort.txt"))).toBe(false);
+  });
+
+  it("runs nothing when already aborted", async () => {
+    const controller = new AbortController();
+    controller.abort(new Error("interrupted"));
+    await expect(
+      runGates(["touch never-started.txt"], {
+        cwd: repo,
+        timeoutMs: 5_000,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("interrupted");
+    expect(existsSync(join(repo, "never-started.txt"))).toBe(false);
   });
 });
