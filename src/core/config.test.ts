@@ -159,6 +159,7 @@ describe("loadConfig", () => {
       config: defaults,
       instructionsPath: "REVIEW.md",
       instructions: "",
+      source: "built-in defaults",
     });
   });
 
@@ -180,6 +181,7 @@ describe("loadConfig", () => {
     expect(loaded.instructionsPath).toBe("docs/review.md");
     expect(loaded.instructions).toBe("Custom.");
     expect(loaded.config.gates).toStrictEqual(["pnpm check"]);
+    expect(loaded.source).toBe(".spiral-review.toml");
   });
 
   it("rejects a configured instructions file that is missing", async () => {
