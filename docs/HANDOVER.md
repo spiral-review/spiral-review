@@ -1,19 +1,19 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 C16 (PR #42)
+Updated: 2026-11-28, plan 003 C17 (PR #43)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C16 are merged (the core review path with reuse, dismissals, decisions and token caps, the digest renderer, `spiral-review review` and `dismiss`; PRs #26–#42), plus a fix for racy reviewer tests (#31). `node dist/bin.js review` reviews the current branch. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C17 are merged (the core review path with reuse, dismissals, decisions and token caps, the digest, and the commands `review`, `dismiss` and `pr`; PRs #26–#43), plus a fix for racy reviewer tests (#31). `pr --create` is next. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
 Run: `pnpm install && pnpm check && pnpm build`
-Expect: typecheck, lint and format check clean; `Tests  405 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
+Expect: typecheck, lint and format check clean; `Tests  420 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
 
 ## Active chunk
 
-Plan 003 C17.
+Plan 003 C18.
 
 ## Next action
 
@@ -46,9 +46,9 @@ In a fresh session:
 
 - Deferred (flaky-test fix review F1): OpenCode reviewer `close()` before `connect` is a no-op, so a review in startup can start a server after `close()` returned; pre-existing, `close()` contract undocumented.
 - Deferred (C07 review F1): a branch name over 255 bytes URL-encoded makes state writes fail (ENAMETOOLONG, verdict `error`); hash or truncate long names.
-- Deferred (C10 review F2): `upsertDigest` edits the first marker comment whoever wrote it; another identity's comment returns 403 on edit, failing every `pr` run (C17 or the GitHub Action plan).
 - Deferred (C10 review F3): `findPr` matches the head branch name only, so a fork PR with the same name can match; C17's head-SHA check limits the harm.
 - Deferred (C14 review F4, F2): in the digest a finding text ending in a bare URL swallows the hard-break `\` into the link; full GitHub issue URLs still create cross-references (the escaping row says backlinks are stopped). Cosmetic.
+- Deferred (C17 review F1): a rate-limit 403 on editing the digest falls back to posting a new comment, which can duplicate the digest; treat rate-limit 403s as failures or filter by author.
 - **Subscription terms** (roadmap): whether OpenCode Go and ChatGPT plans allow automated use in CI. Blocks the MVP GitHub Action.
 - **Repo-level config** (roadmap): if decided as leaning, the `[review]` table moves to user-level config. Don't build new code on `review.model` in `.spiral-review.toml`; the classifier is unaffected.
 - See [roadmap open questions](ROADMAP.md#open-questions).
