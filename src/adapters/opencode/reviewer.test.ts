@@ -52,6 +52,11 @@ function fake(turns: Turn[], version = "2.0.26", loadingPolls = 0) {
   const interrupted: string[] = [];
   const sessions = new Map<string, Turn>();
   let agentPolls = 0;
+  let hanging: () => void = () => undefined;
+  /** Resolves once a hanging session is being waited on. */
+  const waiting = new Promise<void>((resolve) => {
+    hanging = resolve;
+  });
   const api: OpencodeApi = {
     version: () => Promise.resolve(version),
     hasAgent: () => Promise.resolve(++agentPolls > loadingPolls),
@@ -67,14 +72,15 @@ function fake(turns: Turn[], version = "2.0.26", loadingPolls = 0) {
       prompts.push(text);
       return Promise.resolve();
     },
-    wait: (id, signal) =>
-      sessions.get(id)?.hang
-        ? new Promise((_resolve, reject) => {
-            signal.addEventListener("abort", () => {
-              reject(signal.reason as Error);
-            });
-          })
-        : Promise.resolve(),
+    wait: (id, signal) => {
+      if (!sessions.get(id)?.hang) return Promise.resolve();
+      hanging();
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener("abort", () => {
+          reject(signal.reason as Error);
+        });
+      });
+    },
     interrupt: (id) => {
       interrupted.push(id);
       return Promise.resolve();
@@ -118,6 +124,7 @@ function fake(turns: Turn[], version = "2.0.26", loadingPolls = 0) {
     prompts,
     deleted,
     interrupted,
+    waiting,
     agentPolls: () => agentPolls,
   };
 }
@@ -309,13 +316,27 @@ describe("opencode reviewer", () => {
 
   it("interrupts and deletes the session on timeout", async () => {
     const f = fake([{ messages: [], hang: true, tokens: 4 }]);
-    const error = await createOpencodeReviewer(
-      { timeoutMs: 20 },
-      f.connect,
-      f.rules,
-    )
-      .review(request)
-      .catch((e: unknown) => e);
+    // A real timer could fire before the session exists; fire it once the session is waited on.
+    const deadline = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(deadline.signal);
+    let error: unknown;
+    try {
+      const pending = createOpencodeReviewer(
+        { timeoutMs: 20 },
+        f.connect,
+        f.rules,
+      )
+        .review(request)
+        .catch((e: unknown) => e);
+      await f.waiting;
+      deadline.abort(new DOMException("timed out", "TimeoutError"));
+      error = await pending;
+      expect(timeout).toHaveBeenCalledWith(20);
+    } finally {
+      timeout.mockRestore();
+    }
 
     expect(error).toMatchObject({ kind: "timeout", usage: { attempts: 1 } });
     expect((error as ReviewerError).usage.tokens.input).toBe(4);
@@ -329,9 +350,8 @@ describe("opencode reviewer", () => {
     const pending = createOpencodeReviewer({}, f.connect, f.rules)
       .review({ ...request, signal: controller.signal })
       .catch((e: unknown) => e);
-    setTimeout(() => {
-      controller.abort();
-    }, 10);
+    await f.waiting;
+    controller.abort();
 
     expect(await pending).toMatchObject({ kind: "aborted" });
     expect(f.deleted).toEqual(["ses_1"]);
@@ -428,8 +448,13 @@ describe("opencode reviewer", () => {
 
   it("aborts a starting server on close()", async () => {
     let signal: AbortSignal | undefined;
+    let connected: () => void = () => undefined;
+    const connecting = new Promise<void>((resolve) => {
+      connected = resolve;
+    });
     const connect: Connect = (_config, _timeout, s) => {
       signal = s;
+      connected();
       return new Promise((_resolve, reject) => {
         s.addEventListener("abort", () => {
           reject(s.reason as Error);
@@ -440,7 +465,7 @@ describe("opencode reviewer", () => {
       Promise.resolve([]),
     );
     const pending = reviewer.review(request).catch((e: unknown) => e);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await connecting;
     await reviewer.close();
 
     expect(signal?.aborted).toBe(true);
