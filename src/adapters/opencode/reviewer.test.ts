@@ -344,6 +344,21 @@ describe("opencode reviewer", () => {
     expect(f.deleted).toEqual(["ses_1"]);
   });
 
+  it("clamps the timeout to setTimeout's largest delay", async () => {
+    const f = fake([{ messages: [assistant(valid)] }]);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    try {
+      await createOpencodeReviewer(
+        { timeoutMs: 2 ** 32 },
+        f.connect,
+        f.rules,
+      ).review(request);
+      expect(timeout).toHaveBeenCalledWith(2_147_483_647);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it("reports caller aborts as aborted", async () => {
     const f = fake([{ messages: [], hang: true }]);
     const controller = new AbortController();

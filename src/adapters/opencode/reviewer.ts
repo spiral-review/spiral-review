@@ -1,16 +1,24 @@
 // OpenCode 2.x reviewer adapter (ADR-001 D2, plan 001).
 import { realpath } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import { z } from "zod";
 import {
   addUsage,
   emptyUsage,
   ReviewerError,
+  totalTokens,
   type ReviewerErrorKind,
   type Reviewer,
   type ReviewRequest,
+  type Tokens,
   type Usage,
 } from "../../core/reviewer.js";
-import { createHttpApi, type OpencodeApi, type PermissionRule } from "./api.js";
+import {
+  createHttpApi,
+  type OpencodeApi,
+  type PermissionRule,
+  type SessionInfo,
+} from "./api.js";
 import { startServer } from "./server.js";
 import { symlinkRules } from "./symlinks.js";
 
@@ -23,6 +31,8 @@ export interface OpencodeReviewerOptions {
   readonly timeoutMs?: number;
   /** Server start, and separately agent readiness per directory. */
   readonly startTimeoutMs?: number;
+  /** How often a capped run reads its session totals. */
+  readonly tokenPollMs?: number;
 }
 
 export interface Connection {
@@ -61,6 +71,8 @@ export const PERMISSIONS: readonly PermissionRule[] = [
 const SYSTEM =
   "You are a code reviewer. You only read; you never modify anything.";
 const READY_POLL_MS = 100;
+/** setTimeout's largest delay; a larger one fires at once. */
+const MAX_DELAY_MS = 2 ** 31 - 1;
 
 export function serverConfig(maxSteps: number): object {
   return {
@@ -116,8 +128,9 @@ export function createOpencodeReviewer(
 ): Reviewer {
   const maxSteps = options.maxSteps ?? 20;
   const maxAttempts = options.maxAttempts ?? 2;
-  const timeoutMs = options.timeoutMs ?? 10 * 60_000;
+  const timeoutMs = Math.min(options.timeoutMs ?? 10 * 60_000, MAX_DELAY_MS);
   const startTimeoutMs = options.startTimeoutMs ?? 30_000;
+  const tokenPollMs = options.tokenPollMs ?? 2_000;
   if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 100) {
     throw new RangeError("maxSteps must be an integer in 1..100");
   }
@@ -177,6 +190,14 @@ export function createOpencodeReviewer(
         ? AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs);
       const model = parseModel(request.model);
+      const cap = request.maxTokens;
+      if (cap !== undefined && !(Number.isInteger(cap) && cap > 0)) {
+        throw new ReviewerError(
+          "runner",
+          `maxTokens must be a positive integer, got ${String(cap)}`,
+          emptyUsage,
+        );
+      }
       let jsonSchema: string;
       try {
         jsonSchema = JSON.stringify(z.toJSONSchema(request.schema));
@@ -216,7 +237,7 @@ export function createOpencodeReviewer(
         if (signal.aborted) abortError(signal, usage);
         const result = await runAttempt(
           api,
-          { model, directory, permissions, text, signal },
+          { model, directory, permissions, text, signal, cap, tokenPollMs },
           usage,
         );
         usage = result.usage;
@@ -266,6 +287,8 @@ interface Attempt {
   readonly permissions: readonly PermissionRule[];
   readonly text: string;
   readonly signal: AbortSignal;
+  readonly cap: number | undefined;
+  readonly tokenPollMs: number;
 }
 
 async function runAttempt(
@@ -294,16 +317,35 @@ async function runAttempt(
     return fail("runner", messageOf(error), error);
   }
 
+  const capped = new AbortController();
+  const done = new AbortController();
   try {
     let interrupted = false;
     try {
       await api.prompt(sessionID, attempt.text);
-      await api.wait(sessionID, attempt.signal);
+      const cap = attempt.cap;
+      if (cap !== undefined) {
+        void watchTokens(
+          api,
+          sessionID,
+          attempt.tokenPollMs,
+          done.signal,
+          (t) => {
+            if (totalTokens(usage.tokens) + t > cap) capped.abort();
+          },
+        );
+      }
+      await api.wait(
+        sessionID,
+        AbortSignal.any([attempt.signal, capped.signal]),
+      );
     } catch (error) {
-      if (!attempt.signal.aborted)
+      if (!attempt.signal.aborted && !capped.signal.aborted)
         return fail("runner", messageOf(error), error);
       interrupted = true;
       await api.interrupt(sessionID).catch(() => undefined);
+    } finally {
+      done.abort();
     }
 
     const [info, messages] = await Promise.all([
@@ -311,18 +353,23 @@ async function runAttempt(
       api.assistantMessages(sessionID),
     ]).catch((error: unknown) => fail("runner", messageOf(error), error));
     usage = addUsage(usage, {
-      tokens: {
-        input: info.tokens.input,
-        output: info.tokens.output,
-        reasoning: info.tokens.reasoning,
-        cacheRead: info.tokens.cache.read,
-        cacheWrite: info.tokens.cache.write,
-      },
+      tokens: sessionTokens(info),
       cost: info.cost,
       steps: messages.length,
       attempts: 0,
     });
-    if (interrupted) abortError(attempt.signal, usage);
+    if (interrupted && attempt.signal.aborted)
+      abortError(attempt.signal, usage);
+    // Also over a run that ended between two reads: a capped review never depends on read timing.
+    if (
+      attempt.cap !== undefined &&
+      (interrupted || totalTokens(usage.tokens) > attempt.cap)
+    ) {
+      return fail(
+        "token-cap",
+        `review over its token cap of ${String(attempt.cap)}`,
+      );
+    }
 
     const last = messages.at(-1);
     if (last?.error)
@@ -335,6 +382,35 @@ async function runAttempt(
     return { output, usage };
   } finally {
     await api.deleteSession(sessionID).catch(() => undefined);
+  }
+}
+
+function sessionTokens(info: SessionInfo): Tokens {
+  return {
+    input: info.tokens.input,
+    output: info.tokens.output,
+    reasoning: info.tokens.reasoning,
+    cacheRead: info.tokens.cache.read,
+    cacheWrite: info.tokens.cache.write,
+  };
+}
+
+/** Reads the session totals until `done`; a failed read is skipped, a late one is harmless. */
+async function watchTokens(
+  api: OpencodeApi,
+  sessionID: string,
+  pollMs: number,
+  done: AbortSignal,
+  onTotal: (tokens: number) => void,
+): Promise<void> {
+  try {
+    while (!done.aborted) {
+      await sleep(pollMs, undefined, { signal: done });
+      const info = await api.session(sessionID).catch(() => undefined);
+      if (info) onTotal(totalTokens(sessionTokens(info)));
+    }
+  } catch {
+    // `done` aborted the sleep.
   }
 }
 
