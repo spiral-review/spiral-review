@@ -90,6 +90,9 @@ function truncate(text: string, max: number): string {
     : `${chars.slice(0, max - 1).join("")}…`;
 }
 
+/** In `gh api`'s error line for a forbidden request. */
+const FORBIDDEN = "(HTTP 403)";
+
 /** A quote of the digest in a reply doesn't start with the marker. */
 const isDigest = (body: string) => body.trimStart().startsWith(DIGEST_MARKER);
 
@@ -184,15 +187,24 @@ export function createGithub(run: GhRunner): Github {
         "--slurp",
         path,
       ]);
-      const found = pages.flat().find((c) => isDigest(c.body));
-      const written = found
-        ? await writeComment(
-            `repos/{owner}/{repo}/issues/comments/${String(found.id)}`,
-            text,
-            "PATCH",
-          )
-        : await writeComment(path, text, "POST");
-      return written.html_url;
+      // Another identity's digest can't be edited (HTTP 403): try the next, then post our own.
+      for (const found of pages.flat().filter((c) => isDigest(c.body))) {
+        try {
+          return (
+            await writeComment(
+              `repos/{owner}/{repo}/issues/comments/${String(found.id)}`,
+              text,
+              "PATCH",
+            )
+          ).html_url;
+        } catch (error) {
+          if (!(
+            error instanceof GithubError && error.message.includes(FORBIDDEN)
+          ))
+            throw error;
+        }
+      }
+      return (await writeComment(path, text, "POST")).html_url;
     },
 
     async addLabel(pr) {
