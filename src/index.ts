@@ -16,6 +16,7 @@ export * from "./core/classify.js";
 export * from "./core/selection.js";
 export * from "./core/state.js";
 export * from "./core/github.js";
+export * from "./core/digest.js";
 export * from "./core/gates.js";
 export * from "./core/git.js";
 export type { Kind, Loop, Reason } from "./core/loops.js";
