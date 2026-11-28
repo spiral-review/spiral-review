@@ -19,6 +19,8 @@ const fileSchema = z.strictObject({
   instructions: repoPath.optional(),
   /** Gate commands, run in order before any LLM review. */
   gates: z.array(z.string().trim().min(1)).default([]),
+  /** Per gate command. */
+  gate_timeout_ms: z.int().positive().default(300_000),
   /** Globs dropped from the review and from tier size counts. */
   skip: z.array(glob).default([]),
   review: z
@@ -30,6 +32,16 @@ const fileSchema = z.strictObject({
       max_diff_bytes: z.int().positive().default(100_000),
       /** Nits listed in the digest; the rest are only counted. */
       nit_cap: z.int().nonnegative().default(5),
+      /** Blocking `pr --create` runs per branch before the PR opens anyway. */
+      max_rounds: z.int().positive().default(3),
+      /** Model calls per reviewer run. */
+      max_steps: z.int().positive().default(20),
+      /** Per reviewer run. */
+      timeout_ms: z.int().positive().default(600_000),
+      /** Tokens per review. */
+      max_tokens: z.int().positive().default(1_000_000),
+      /** Tokens of all reviews of a branch. */
+      max_branch_tokens: z.int().positive().default(5_000_000),
     })
     .prefault({}),
   tiers: z
@@ -38,6 +50,15 @@ const fileSchema = z.strictObject({
       max_files: z.int().positive().default(20),
       /** Globs added to the built-in sensitive paths. */
       sensitive: z.array(glob).default([]),
+      /** Globs added to the built-in docs globs. */
+      docs: z.array(glob).default([]),
+      /** Globs added to the built-in loop globs (PRD-001). */
+      loops: z
+        .strictObject({
+          strategy: z.array(glob).default([]),
+          feature: z.array(glob).default([]),
+        })
+        .prefault({}),
     })
     .prefault({}),
 });
@@ -45,16 +66,28 @@ const fileSchema = z.strictObject({
 export interface Config {
   readonly instructions?: string;
   readonly gates: readonly string[];
+  readonly gateTimeoutMs: number;
   readonly skip: readonly string[];
   readonly review: {
     readonly model?: string;
     readonly maxDiffBytes: number;
     readonly nitCap: number;
+    readonly maxRounds: number;
+    readonly maxSteps: number;
+    readonly timeoutMs: number;
+    readonly maxTokens: number;
+    readonly maxBranchTokens: number;
   };
   readonly tiers: {
     readonly maxLines: number;
     readonly maxFiles: number;
+    /** Configured globs only; the built-in ones are added where they are used. */
     readonly sensitive: readonly string[];
+    readonly docs: readonly string[];
+    readonly loops: {
+      readonly strategy: readonly string[];
+      readonly feature: readonly string[];
+    };
   };
 }
 
@@ -88,20 +121,29 @@ export function parseConfig(text: string): Config {
     );
     throw new ConfigError(`${CONFIG_FILE}: ${problems.join("; ")}`);
   }
-  const { instructions, gates, skip, review, tiers } = result.data;
+  const { instructions, gates, gate_timeout_ms, skip, review, tiers } =
+    result.data;
   return {
     ...(instructions === undefined ? {} : { instructions }),
     gates,
+    gateTimeoutMs: gate_timeout_ms,
     skip,
     review: {
       ...(review.model === undefined ? {} : { model: review.model }),
       maxDiffBytes: review.max_diff_bytes,
       nitCap: review.nit_cap,
+      maxRounds: review.max_rounds,
+      maxSteps: review.max_steps,
+      timeoutMs: review.timeout_ms,
+      maxTokens: review.max_tokens,
+      maxBranchTokens: review.max_branch_tokens,
     },
     tiers: {
       maxLines: tiers.max_lines,
       maxFiles: tiers.max_files,
       sensitive: tiers.sensitive,
+      docs: tiers.docs,
+      loops: tiers.loops,
     },
   };
 }

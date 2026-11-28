@@ -176,13 +176,13 @@ None.
 
 Gate: `pnpm check && pnpm build`
 
-- [ ] C01 — `parseConfig` accepts the settings of Configuration Changes with their defaults and still rejects `escalators`
+- [x] C01 — `parseConfig` accepts the settings of Configuration Changes with their defaults and still rejects `escalators`
       Proves: each setting's default when absent; given values read back; an empty glob, a non-positive number and an `escalators` table are each a `ConfigError`.
       Accept: `pnpm build && node --input-type=module -e "import a from 'node:assert/strict';import {parseConfig as p,ConfigError as E} from './dist/index.js';const d=p('');a.deepEqual([d.gateTimeoutMs,d.review.maxRounds,d.review.maxSteps,d.review.timeoutMs,d.review.maxTokens,d.review.maxBranchTokens],[300000,3,20,600000,1000000,5000000]);const c=p('gate_timeout_ms=1\n[review]\nmax_tokens=2\n[tiers]\ndocs=[\'a/**\']\nloops.strategy=[\'s/**\']\nloops.feature=[\'b/**\']');a.deepEqual([c.gateTimeoutMs,c.review.maxTokens],[1,2]);a.ok(c.tiers.docs.includes('a/**')&&c.tiers.loops.strategy.includes('s/**')&&c.tiers.loops.feature.includes('b/**'));a.throws(()=>p('[[escalators]]\nname=\'x\'\ncommand=\'y\''),E)"`
 - [x] C02 — The branch diff against its base comes back with its changed files, their text before and after, and a stable hash
       Proves: base is the remote's default branch or a given ref, diffed from the merge base to `HEAD`; uncommitted changes are left out and reported; each file has path, status (added, modified, deleted, renamed) and line counts; `a/`/`b/` prefixes whatever the user's git config; equal diffs hash equal, different ones differ.
       Accept: `pnpm vitest run src/core/git.test.ts`
-- [ ] C03 — Gate commands run in order, stop at the first failure and return its output tail; a timeout is a failure
+- [x] C03 — Gate commands run in order, stop at the first failure and return its output tail; a timeout is a failure
       Proves: commands run through the shell in the repo root, in order; the first non-zero exit stops the rest and returns its command and output tail; a command over `gate_timeout_ms` is killed and fails; no gates pass.
       Accept: `pnpm vitest run src/core/gates.test.ts`
 - [ ] C04 — A diff's kind and loop follow PRD-001, its amendment and the decision log, decision log rows and box-only changes included

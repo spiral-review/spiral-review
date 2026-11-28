@@ -1,23 +1,23 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 grilled: per-turn review left the MVP, chunks split to 19
+Updated: 2026-11-28, plan 003 C03 (PR #27)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. `src/core/config.ts` loads `.spiral-review.toml` over defaults and the instructions file (`REVIEW.md` by default). No CLI command uses them yet. [PRD-001](prd/001_review-classification.md) replaces the risk tier classifier with a change classifier (kind, loop, tier, `needs-human`); its 2026-11-28 amendment makes `needs-human` the owner-approval gate, lets plans merge by risk and moves the GitHub Action into the MVP. `docs/documentation/` matches agentfiles main (53a6873); `agentfiles doctor --fix` keeps it in sync.
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01 (config settings, PR #26) and C03 (`runGates` in `src/core/gates.ts`, PR #27) are merged; C02, C07 and C10 are in progress on their own branches. No CLI command uses them yet. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
 Run: `pnpm install && pnpm check && pnpm build`
-Expect: typecheck, lint and format check clean; `Tests  86 passed | 2 skipped` (the 2 are opt-in live tests); build emits `dist/`.
+Expect: typecheck, lint and format check clean; `Tests  104 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
 
 ## Active chunk
 
-None.
+Plan 003 C02.
 
 ## Next action
 
-1. Merge plan 003 (PR #25, no open questions), then `execute-plan docs/plans/003_mvp-local-path.md`: the MVP local path in 19 chunks (gates, change classifier, `review`, token caps, `pr` and `pr --create`, `dismiss`, this repo set up to use it). Its last chunk has an owner check.
+1. `execute-plan docs/plans/003_mvp-local-path.md merge`: the rest of plan 003. Its last chunk (C19) has an owner check.
 2. In agentfiles: `execute-plan` runs `spiral-review pr --create` per chunk instead of `gh pr create` (once plan 003's C18 lands); `development_process.md` gains the exception that a plan change only checking chunk boxes is execution (decision log, 2026-11-28).
 3. Draft and grill PRD-002 docs review (prompt below), merge it, then plan and execute the MVP **Docs review**. Independent of plan 003.
 4. Then the remaining MVP items: user-level config (needs the repo-level config decision), `init`.
@@ -44,6 +44,8 @@ In a fresh session:
 
 ## Open questions
 
+- Deferred (C01 review F1): `review.timeout_ms` accepts values above 2^31-1 ms, which `setTimeout` clamps to 1 ms; clamp where the reviewer timer is made (C09/C11). Gates already clamp.
+- Deferred (C03 review F2): a gate runs in its own session, so SIGINT/SIGTERM to spiral-review doesn't reach it; the commands (C15 onward) should kill the active gate group on those signals.
 - **Subscription terms** (roadmap): whether OpenCode Go and ChatGPT plans allow automated use in CI. Blocks the MVP GitHub Action.
 - **Repo-level config** (roadmap): if decided as leaning, the `[review]` table moves to user-level config. Don't build new code on `review.model` in `.spiral-review.toml`; the classifier is unaffected.
 - See [roadmap open questions](ROADMAP.md#open-questions).
