@@ -137,6 +137,27 @@ describe("upsertDigest", () => {
       JSON.stringify({ body: `${DIGEST_MARKER}\ndigest` }),
     );
   });
+
+  it("finds on the next run a body that had the marker elsewhere", async () => {
+    const stored: { id: number; body: string; html_url: string }[] = [];
+    const { calls, github } = fakeGh((args) => {
+      if (args.includes("--paginate")) return json([stored]);
+      if (args.includes("--method=POST")) {
+        const posted = JSON.parse(calls.at(-1)?.input ?? "") as {
+          body: string;
+        };
+        stored.push({ id: 9, body: posted.body, html_url: "u9" });
+      }
+      return json({ id: 9, html_url: "u9" });
+    });
+    const body = `**0 open**\n${DIGEST_MARKER}`;
+    await github.upsertDigest(7, body);
+    await github.upsertDigest(7, body);
+    expect(
+      calls.map((call) => call.args.find((a) => a.startsWith("--method="))),
+    ).toStrictEqual([undefined, "--method=POST", undefined, "--method=PATCH"]);
+    expect(stored[0]?.body).toBe(`${DIGEST_MARKER}\n${body}`);
+  });
 });
 
 describe("addLabel", () => {

@@ -90,6 +90,9 @@ function truncate(text: string, max: number): string {
     : `${chars.slice(0, max - 1).join("")}…`;
 }
 
+/** A quote of the digest in a reply doesn't start with the marker. */
+const isDigest = (body: string) => body.trimStart().startsWith(DIGEST_MARKER);
+
 export function createGithub(run: GhRunner): Github {
   async function gh(
     name: string,
@@ -173,9 +176,7 @@ export function createGithub(run: GhRunner): Github {
     },
 
     async upsertDigest(pr, body) {
-      const text = body.includes(DIGEST_MARKER)
-        ? body
-        : `${DIGEST_MARKER}\n${body}`;
+      const text = isDigest(body) ? body : `${DIGEST_MARKER}\n${body}`;
       const path = `repos/{owner}/{repo}/issues/${String(pr)}/comments`;
       const pages = await ghJson(`api ${path}`, z.array(z.array(comment)), [
         "api",
@@ -183,10 +184,7 @@ export function createGithub(run: GhRunner): Github {
         "--slurp",
         path,
       ]);
-      // A quote of the digest in a reply doesn't start with the marker.
-      const found = pages
-        .flat()
-        .find((c) => c.body.trimStart().startsWith(DIGEST_MARKER));
+      const found = pages.flat().find((c) => isDigest(c.body));
       const written = found
         ? await writeComment(
             `repos/{owner}/{repo}/issues/comments/${String(found.id)}`,
