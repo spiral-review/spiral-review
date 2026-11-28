@@ -200,7 +200,7 @@ Gate: `pnpm check && pnpm build`
 - [x] C07 — Results by diff hash, rounds, dismissals and usage are saved and read back per branch under `.spiral-review/`, which is git-excluded
       Proves: each kind of state reads back what was saved, per branch, with `/` in branch names; `.spiral-review/` is added once to the repo's `info/exclude`, from a linked worktree too, never to `.gitignore`; an unreadable state file reads as empty.
       Accept: `pnpm vitest run src/core/state.test.ts`
-- [ ] C08 — The reviewer's diff leaves out docs, lockfiles and skipped paths, fits `max_diff_bytes` by priority and reports coverage
+- [x] C08 — The reviewer's diff leaves out docs, lockfiles and skipped paths, fits `max_diff_bytes` by priority and reports coverage
       Proves: docs, lockfiles, generated and skipped paths are left out and listed by name (AC7b: no docs reach the reviewer); a diff within `max_diff_bytes` goes whole; over it, whole-file diffs by priority (sensitive, source, tests) up to the limit, the rest listed; code coverage "reviewed n/m files"; docs coverage counted apart, never partial coverage.
       Accept: `pnpm vitest run src/core/selection.test.ts`
       Depends: C05
