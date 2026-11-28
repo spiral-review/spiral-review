@@ -6,9 +6,24 @@ import { ConfigError, loadConfig, parseConfig } from "./config.js";
 
 const defaults = {
   gates: [],
+  gateTimeoutMs: 300_000,
   skip: [],
-  review: { maxDiffBytes: 100_000, nitCap: 5 },
-  tiers: { maxLines: 500, maxFiles: 20, sensitive: [] },
+  review: {
+    maxDiffBytes: 100_000,
+    nitCap: 5,
+    maxRounds: 3,
+    maxSteps: 20,
+    timeoutMs: 600_000,
+    maxTokens: 1_000_000,
+    maxBranchTokens: 5_000_000,
+  },
+  tiers: {
+    maxLines: 500,
+    maxFiles: 20,
+    sensitive: [],
+    docs: [],
+    loops: { strategy: [], feature: [] },
+  },
 };
 
 describe("parseConfig", () => {
@@ -20,37 +35,60 @@ describe("parseConfig", () => {
     const config = parseConfig(`
 instructions = "docs/review.md"
 gates = ["pnpm lint", "pnpm test"]
+gate_timeout_ms = 1_000
 skip = ["generated/**"]
 
 [review]
 model = "opencode/deepseek-v4.1-flash"
 max_diff_bytes = 50_000
 nit_cap = 0
+max_rounds = 1
+max_steps = 5
+timeout_ms = 2_000
+max_tokens = 10
+max_branch_tokens = 20
 
 [tiers]
 max_lines = 300
 max_files = 10
 sensitive = ["billing/**"]
+docs = ["handbook/**"]
+loops.strategy = ["vision/**"]
+loops.feature = ["specs/**"]
 `);
     expect(config).toStrictEqual({
       instructions: "docs/review.md",
       gates: ["pnpm lint", "pnpm test"],
+      gateTimeoutMs: 1_000,
       skip: ["generated/**"],
       review: {
         model: "opencode/deepseek-v4.1-flash",
         maxDiffBytes: 50_000,
         nitCap: 0,
+        maxRounds: 1,
+        maxSteps: 5,
+        timeoutMs: 2_000,
+        maxTokens: 10,
+        maxBranchTokens: 20,
       },
-      tiers: { maxLines: 300, maxFiles: 10, sensitive: ["billing/**"] },
+      tiers: {
+        maxLines: 300,
+        maxFiles: 10,
+        sensitive: ["billing/**"],
+        docs: ["handbook/**"],
+        loops: { strategy: ["vision/**"], feature: ["specs/**"] },
+      },
     });
   });
 
   it("keeps defaults for keys a table leaves out", () => {
     expect(parseConfig("[tiers]\nmax_files = 5").tiers).toStrictEqual({
-      maxLines: 500,
+      ...defaults.tiers,
       maxFiles: 5,
-      sensitive: [],
     });
+    expect(
+      parseConfig('[tiers]\nloops.feature = ["specs/**"]').tiers.loops,
+    ).toStrictEqual({ strategy: [], feature: ["specs/**"] });
   });
 
   it.each([
@@ -60,6 +98,32 @@ sensitive = ["billing/**"]
     ["empty gate", 'gates = [" "]', /gates\.0: /],
     ["non-integer", "[review]\nnit_cap = 1.5", /review\.nit_cap: /],
     ["negative", "[tiers]\nmax_lines = -1", /tiers\.max_lines: /],
+    ["zero gate timeout", "gate_timeout_ms = 0", /gate_timeout_ms: /],
+    ["zero max_rounds", "[review]\nmax_rounds = 0", /review\.max_rounds: /],
+    ["zero max_steps", "[review]\nmax_steps = 0", /review\.max_steps: /],
+    ["zero timeout_ms", "[review]\ntimeout_ms = 0", /review\.timeout_ms: /],
+    ["zero max_tokens", "[review]\nmax_tokens = 0", /review\.max_tokens: /],
+    [
+      "negative max_branch_tokens",
+      "[review]\nmax_branch_tokens = -1",
+      /review\.max_branch_tokens: /,
+    ],
+    ["empty docs glob", '[tiers]\ndocs = [""]', /tiers\.docs\.0: /],
+    [
+      "empty loop glob",
+      '[tiers]\nloops.strategy = [" "]',
+      /tiers\.loops\.strategy\.0: /,
+    ],
+    [
+      "unknown loop",
+      '[tiers]\nloops.execution = ["x/**"]',
+      /tiers\.loops: .*execution/,
+    ],
+    [
+      "escalators (not in the MVP)",
+      "[[escalators]]\nname = 'x'\ncommand = 'y'",
+      /\(root\): .*escalators/,
+    ],
     ["model without provider", '[review]\nmodel = "gpt"', /provider\/model/],
     [
       "absolute instructions",
