@@ -185,7 +185,7 @@ Gate: `pnpm check && pnpm build`
 - [x] C03 — Gate commands run in order, stop at the first failure and return its output tail; a timeout is a failure
       Proves: commands run through the shell in the repo root, in order; the first non-zero exit stops the rest and returns its command and output tail; a command over `gate_timeout_ms` is killed and fails; no gates pass.
       Accept: `pnpm vitest run src/core/gates.test.ts`
-- [ ] C04 — A diff's kind and loop follow PRD-001, its amendment and the decision log, decision log rows and box-only changes included
+- [x] C04 — A diff's kind and loop follow PRD-001, its amendment and the decision log, decision log rows and box-only changes included
       Proves: kind docs, code or mixed from the default and configured docs globs; loop from the default and configured loop globs, highest wins; `docs/decisions.md` appending only `agent` or `agent (questionable)` rows is execution, while an edited or removed row, an owner row or a "Replaces:" row is feature, and a realigned table is no edit; a `ROADMAP.md` or plan change that only checks boxes is execution, any other plan change feature; each rule fired is a reason.
       Accept: `pnpm vitest run src/core/loops.test.ts`
       Depends: C01, C02
