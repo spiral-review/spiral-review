@@ -234,7 +234,7 @@ Gate: `pnpm check && pnpm build`
       Proves: the dismissal saved for the current branch; an empty reason is an error with a non-zero exit; the next `review` of the unchanged diff runs no reviewer and doesn't block on that ID.
       Accept: `pnpm vitest run src/commands/dismiss.test.ts`
       Depends: C15
-- [ ] C17 — `spiral-review pr` updates the digest comment, the `needs-human` label and both commit statuses on an open PR
+- [x] C17 — `spiral-review pr` updates the digest comment, the `needs-human` label and both commit statuses on an open PR
       Proves: PRD-001 AC8, AC8b; the verdict status `pending` first, then `success`, `failure` or `error`; the classification status `success` described like `docs · feature · standard · needs-human`; the verdict description with open, dismissed and coverage, its target the digest; one digest comment across runs; partial code coverage and a failed-open review set `needs-human`; the label added when due, never removed; a local `HEAD` other than the PR's head SHA, or no PR, posts nothing and exits non-zero with one line.
       Accept: `pnpm vitest run src/commands/pr.test.ts`
       Depends: C10, C14, C16

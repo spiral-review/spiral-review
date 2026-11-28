@@ -1,7 +1,9 @@
 import { Command } from "@commander-js/extra-typings";
 import { dismissCommand } from "./commands/dismiss.js";
+import { prCommand } from "./commands/pr.js";
 import { reviewCommand } from "./commands/review.js";
 import { withSignals } from "./commands/signals.js";
+import type { GhRunner } from "./core/github.js";
 import type { ReviewDeps } from "./core/review.js";
 import { VERSION } from "./index.js";
 
@@ -13,6 +15,8 @@ export interface CliDeps {
   readonly exit?: (code: number) => void;
   /** `runReview`'s collaborators, the reviewer factory included. */
   readonly review?: Partial<ReviewDeps>;
+  /** The `gh` runner; the real `gh` when unset. */
+  readonly gh?: GhRunner;
 }
 
 function notImplemented(name: string): never {
@@ -89,8 +93,22 @@ export function createProgram(deps: CliDeps = {}): Command {
     .command("pr")
     .description("Review a pull request and post the digest")
     .option("--create", "review the branch, then open the PR")
-    .action(() => {
-      notImplemented("pr");
+    .action(async (options) => {
+      if (options.create) {
+        io.err("spiral-review pr --create: not implemented yet");
+        exit(1);
+        return;
+      }
+      exit(
+        await withSignals((signal) =>
+          prCommand({
+            ...deps.review,
+            ...io,
+            signal,
+            ...(deps.gh === undefined ? {} : { gh: deps.gh }),
+          }),
+        ),
+      );
     });
 
   program
