@@ -10,6 +10,15 @@ export const VERSION: string = pkg.version;
 export * from "./core/reviewer.js";
 export * from "./core/findings.js";
 export * from "./core/config.js";
+export * from "./core/review.js";
+export * from "./core/classify.js";
+export * from "./core/selection.js";
+export * from "./core/state.js";
+export * from "./core/github.js";
+export * from "./core/gates.js";
+export * from "./core/git.js";
+export type { Kind, Loop, Reason } from "./core/loops.js";
+export type { Tier } from "./core/tiers.js";
 export {
   createOpencodeReviewer,
   type OpencodeReviewerOptions,

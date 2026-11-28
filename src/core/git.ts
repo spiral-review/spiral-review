@@ -353,3 +353,16 @@ export async function branchDiff(
     uncommitted: dirty,
   };
 }
+
+/** The checked-out branch, e.g. `feat/x`; undefined on a detached `HEAD` (`symbolic-ref` fails only then). */
+export async function currentBranch(
+  cwd: string,
+  git: GitRunner = runGit,
+): Promise<string | undefined> {
+  const ref = await text(git, cwd, "symbolic-ref", "--quiet", "HEAD").catch(
+    () => undefined,
+  );
+  return ref?.startsWith("refs/heads/")
+    ? ref.slice("refs/heads/".length)
+    : undefined;
+}
