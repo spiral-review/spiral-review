@@ -5,7 +5,7 @@ import { VERSION } from "./index.js";
 describe("cli", () => {
   it("exposes the planned commands", () => {
     const names = createProgram().commands.map((c) => c.name());
-    expect(names).toEqual(["init", "review", "hook", "pr", "stats"]);
+    expect(names).toEqual(["init", "review", "dismiss", "hook", "pr", "stats"]);
   });
 
   it("review takes --base and --json", () => {
