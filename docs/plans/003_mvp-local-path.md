@@ -242,7 +242,7 @@ Gate: `pnpm check && pnpm build`
       Proves: below the cap a blocking run, a failing gate included, pushes nothing, opens no PR, prints the findings, counts a round and exits 1; after `max_rounds` blocking runs the next opens the PR with the open findings, `needs-human` and verdict `failure`; a clear run pushes and runs `gh pr create` with `--title`, `--body-file` and the base, then does what `pr` does; a failed-open review opens it with verdict `error` and `needs-human`; with a PR already open it does what `pr` does.
       Accept: `pnpm vitest run src/commands/pr-create.test.ts`
       Depends: C17
-- [ ] C19 — This repo runs its gates and reviews through spiral-review
+- [x] C19 — This repo runs its gates and reviews through spiral-review
       Proves: `.spiral-review.toml` with gates `pnpm check`; the handover says how to use it here (link the CLI, set `review.model`, run `pr --create`).
       Accept: `pnpm build && node -e "import('./dist/index.js').then(m=>m.loadConfig('.')).then(c=>process.exit(c.config.gates.length?0:1))"`
       Owner check: link the CLI, set `review.model`, plant a bug on a branch and see `spiral-review pr --create` refuse with its finding; fix it and see the PR open with the digest, the label when due and both statuses.
