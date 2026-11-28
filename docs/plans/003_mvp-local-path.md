@@ -189,7 +189,7 @@ Gate: `pnpm check && pnpm build`
       Proves: kind docs, code or mixed from the default and configured docs globs; loop from the default and configured loop globs, highest wins; `docs/decisions.md` appending only `agent` or `agent (questionable)` rows is execution, while an edited or removed row, an owner row or a "Replaces:" row is feature, and a realigned table is no edit; a `ROADMAP.md` or plan change that only checks boxes is execution, any other plan change feature; each rule fired is a reason.
       Accept: `pnpm vitest run src/core/loops.test.ts`
       Depends: C01, C02
-- [ ] C05 — A diff's risk tier follows the decision log's risk tier rules, docs lines left out of the size counts
+- [x] C05 — A diff's risk tier follows the decision log's risk tier rules, docs lines left out of the size counts
       Proves: a sensitive path (the Key Decisions list plus `tiers.sensitive`) is high-risk; more than `max_lines` lines or `max_files` files, not counting tests, lockfiles, skipped or docs paths, is high-risk (AC3b's 600 docs lines are not); a deleted or net-shrunk test file or a new `.skip(`/`.only(` is high-risk; a docs-only or whitespace-only diff is trivial; else standard; each rule fired is a reason.
       Accept: `pnpm vitest run src/core/tiers.test.ts`
       Depends: C04
