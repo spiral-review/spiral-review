@@ -106,6 +106,18 @@ export const DEFAULT_SENSITIVE: readonly string[] = [
   ...LOCKFILES,
   // Migrations.
   "**/{migrations,migration,migrate}/**",
+  // Secrets.
+  "**/.env{,.*}",
+  "**/*.{pem,key,p12,pfx}",
+  "**/id_{rsa,ed25519,ecdsa}*",
+  "**/credentials*",
+  // Test-runner config, which can exclude tests.
+  "**/{vitest,jest,playwright}.config.*",
+  "**/vitest.workspace.*",
+  "**/karma.conf.*",
+  "**/.mocharc*",
+  "**/pytest.ini",
+  "**/conftest.py",
   // Infra.
   "**/Dockerfile{,.*}",
   "**/*.dockerfile",
@@ -116,7 +128,7 @@ export const DEFAULT_SENSITIVE: readonly string[] = [
 
 // Path words that name auth, security, crypto, secrets or permissions; "author" does not.
 const WORD =
-  /^(o?auth(n|z|entic\w*|ori[sz]\w*)?|security|crypto\w*|secrets?|permissions?)$/;
+  /^(oauth\w*|auth(n|z|entic\w*|ori[sz]\w*)?|security|crypto\w*|secrets?|permissions?)$/;
 const words = (path: string) =>
   path
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -154,12 +166,20 @@ const pathsOf = (f: TierFile) =>
   f.oldPath === undefined ? [f.path] : [f.path, f.oldPath];
 const count = (text: string | null, re: RegExp) =>
   text === null ? 0 : (text.match(re) ?? []).length;
-const noSpace = (text: string) => text.replace(/\s+/g, "");
+// Lines without whitespace, blank lines dropped: like `git diff -w --ignore-blank-lines`.
+const squeezed = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/\s+/g, ""))
+    .filter((l) => l !== "")
+    .join("\n");
+/** Modified text that differs only in whitespace; a mode-only change (same text) is not. */
 const isWhitespaceOnly = (f: TierFile) =>
   f.status === "modified" &&
   f.before !== null &&
   f.after !== null &&
-  noSpace(f.before) === noSpace(f.after);
+  f.before !== f.after &&
+  squeezed(f.before) === squeezed(f.after);
 const SKIP_ONLY = { ".skip(": /\.skip\(/g, ".only(": /\.only\(/g } as const;
 
 /**

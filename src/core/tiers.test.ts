@@ -66,6 +66,26 @@ describe("sensitive paths", () => {
     "src/auth/session.ts",
     "src/core/authService.ts",
     "src/oauth.ts",
+    "src/oauth2.ts",
+    "src/OAuth2Client.ts",
+    ".env",
+    "app/.env.local",
+    "certs/server.pem",
+    "certs/server.key",
+    "certs/client.p12",
+    "certs/client.pfx",
+    "home/.ssh/id_rsa.pub",
+    "keys/id_ed25519",
+    "keys/id_ecdsa",
+    "config/credentials.yml",
+    "vitest.config.ts",
+    "vitest.workspace.ts",
+    "pkg/jest.config.js",
+    "playwright.config.ts",
+    "pytest.ini",
+    "tests/conftest.py",
+    ".mocharc.yml",
+    "karma.conf.js",
     "src/authorization.ts",
     "lib/security/headers.ts",
     "lib/crypto.ts",
@@ -248,6 +268,18 @@ describe("trivial", () => {
     expect(result.reasons.map((r) => r.text)).toEqual([
       "trivial: whitespace-only",
     ]);
+  });
+
+  it("is not trivial when whitespace joins or splits lines", () => {
+    const split = modified("src/a.js", "return x;\n", "return\nx;\n");
+    expect(tier([split]).tier).toBe("standard");
+    const joined = modified("src/a.js", "a\nb\n", "a b\n");
+    expect(tier([joined]).tier).toBe("standard");
+  });
+
+  it("is not trivial for a mode-only change", () => {
+    const mode = modified("src/a.sh", "echo\n", "echo\n", 0, 0);
+    expect(tier([mode]).tier).toBe("standard");
   });
 
   it("is not trivial for a whitespace-only rename or an added file", () => {
