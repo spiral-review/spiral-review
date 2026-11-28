@@ -231,15 +231,15 @@ async function review(
     result = progress({
       ...outcome,
       ...saved,
-      verdict: verdictOf(saved.findings),
+      verdict: saved.gates.ok ? verdictOf(saved.findings) : "blocking",
       reused: true,
-      gates: { ok: true },
     });
   } else {
     result = await check(outcome, run);
-    // Errors may be transient and gates flaky or environment-bound: only passed gates are saved.
-    if (result.verdict !== "error" && result.gates?.ok === true) {
+    // An error is no review result, and may be transient: never saved.
+    if (result.verdict !== "error" && result.gates !== undefined) {
       const toSave: Saved = {
+        gates: result.gates,
         reviewer: result.reviewer,
         findings: result.findings,
         decisions: result.decisions,
@@ -252,6 +252,16 @@ async function review(
 }
 
 const savedSchema = z.object({
+  gates: z.union([
+    z.object({ ok: z.literal(true) }),
+    z.object({
+      ok: z.literal(false),
+      command: z.string(),
+      exitCode: z.int().nullable(),
+      timedOut: z.boolean(),
+      tail: z.string(),
+    }),
+  ]),
   reviewer: z.union([
     z.object({ ran: z.literal(true) }),
     z.object({ ran: z.literal(false), why: z.string() }),
@@ -265,7 +275,9 @@ const savedSchema = z.object({
   ),
   decisions: z.array(decisionSchema),
 });
-type Saved = Pick<ReviewOutcome, "reviewer" | "findings" | "decisions">;
+type Saved = Required<
+  Pick<ReviewOutcome, "gates" | "reviewer" | "findings" | "decisions">
+>;
 
 /** Diff hash, effective config, instructions file and lens: everything a review's result depends on. */
 function resultKey(hash: string, loaded: LoadedConfig): string {

@@ -176,26 +176,38 @@ describe("runReview reuses a saved result (R8)", () => {
     expect(calls).toEqual({ gates: 1, reviews: 0 });
   });
 
-  it("a failing gate or an error is not saved: the next run runs again", async () => {
+  it("an unchanged diff whose gate failed runs no gate and is still blocking with the same tail", async () => {
     const { calls, run } = counters();
     const failed: GateResult = {
       ok: false,
       command: "pnpm test",
       exitCode: 1,
       timedOut: false,
-      tail: "flaky\n",
+      tail: "FAIL src/a.test.ts\n",
     };
     expect((await run({ gates: failed })).verdict).toBe("blocking");
     expect(calls).toEqual({ gates: 1, reviews: 0 });
 
+    const again = await run({ gates: { ok: true } });
+    expect(calls).toEqual({ gates: 1, reviews: 0 });
+    expect(again).toMatchObject({ verdict: "blocking", reused: true });
+    expect(again.gates).toEqual(failed);
+    expect(again.reviewer).toEqual({
+      ran: false,
+      why: "gate failed: pnpm test",
+    });
+  });
+
+  it("an error is not saved: the next run runs again", async () => {
+    const { calls, run } = counters();
     const error = await run({
       answer: new ReviewerError("provider", "offline", emptyUsage),
     });
     expect(error.verdict).toBe("error");
-    expect(calls).toEqual({ gates: 2, reviews: 1 });
+    expect(calls).toEqual({ gates: 1, reviews: 1 });
 
     expect((await run()).reused).toBe(false);
-    expect(calls).toEqual({ gates: 3, reviews: 2 });
+    expect(calls).toEqual({ gates: 2, reviews: 2 });
   });
 
   it("detached HEAD keeps no state: no reuse and nothing saved", async () => {
