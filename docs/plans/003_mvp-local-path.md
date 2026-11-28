@@ -226,7 +226,7 @@ Gate: `pnpm check && pnpm build`
       Proves: the marker; a first line with open count, tier, kind, loop, `needs-human`, coverage and commit; open findings, decisions, rejected findings with reasons, classification reasons with the config source, gates; non-blocking findings collapsed, nits past `nit_cap` only counted; "docs: not reviewed" when docs changed (AC7b); a capped or failed-open review said so; reviewer text escaped so it can't break the Markdown.
       Accept: `pnpm vitest run src/core/digest.test.ts`
       Depends: C13
-- [ ] C15 — `spiral-review review` prints one status line or the blocking findings, `--json` for machines, and exits non-zero on blocking
+- [x] C15 — `spiral-review review` prints one status line or the blocking findings, `--json` for machines, and exits non-zero on blocking
       Proves: the branch against `--base` or the remote's default branch; one status line when not blocking; when blocking, each finding's ID, place, title and failure scenario, and how to verify, fix or `dismiss` it; `--json` prints the result; exit 1 on blocking, 0 on clear and on `error` (R7); the result saved under `.spiral-review/`.
       Accept: `pnpm vitest run src/commands/review.test.ts`
       Depends: C13

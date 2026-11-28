@@ -1,15 +1,15 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 C13 (PR #39)
+Updated: 2026-11-28, plan 003 C15 (PR #40)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C13 are merged (config settings, branch diff, gates, kind and loop, risk tier, classification, state, reviewer diff selection, token cap, `gh` client, `runReview` with reuse, dismissals, decisions and token caps per review and branch; PRs #26–#39), plus a fix for racy reviewer tests (#31). No CLI command uses them yet. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C13 and C15 are merged (the core review path with reuse, dismissals, decisions and token caps, plus `spiral-review review`; PRs #26–#40), and a fix for racy reviewer tests (#31). C14 (digest) is in review. `node dist/bin.js review` runs a review of the current branch. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
 Run: `pnpm install && pnpm check && pnpm build`
-Expect: typecheck, lint and format check clean; `Tests  358 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
+Expect: typecheck, lint and format check clean; `Tests  371 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
 
 ## Active chunk
 
@@ -44,7 +44,6 @@ In a fresh session:
 
 ## Open questions
 
-- Deferred (C03 review F2): a gate runs in its own session, so SIGINT/SIGTERM to spiral-review doesn't reach it; the commands (C15 onward) should kill the active gate group on those signals.
 - Deferred (flaky-test fix review F1): OpenCode reviewer `close()` before `connect` is a no-op, so a review in startup can start a server after `close()` returned; pre-existing, `close()` contract undocumented.
 - Deferred (C07 review F1): a branch name over 255 bytes URL-encoded makes state writes fail (ENAMETOOLONG, verdict `error`); hash or truncate long names.
 - Deferred (C10 review F2): `upsertDigest` edits the first marker comment whoever wrote it; another identity's comment returns 403 on edit, failing every `pr` run (C17 or the GitHub Action plan).
