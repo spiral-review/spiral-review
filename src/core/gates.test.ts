@@ -1,0 +1,79 @@
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { runGates, TAIL_LINES } from "./gates.js";
+
+const repo = realpathSync(mkdtempSync(join(tmpdir(), "gates-")));
+const run = (commands: string[], timeoutMs = 5_000) =>
+  runGates(commands, { cwd: repo, timeoutMs });
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+describe("runGates", () => {
+  it("passes with no gates", async () => {
+    expect(await run([])).toEqual({ ok: true });
+  });
+
+  it("runs commands through the shell in the repo root, in order", async () => {
+    const out = join(repo, "order.txt");
+    const result = await run([
+      "pwd > order.txt",
+      "echo two >> order.txt && echo three >> order.txt",
+    ]);
+    expect(result).toEqual({ ok: true });
+    expect(readFileSync(out, "utf8")).toBe(`${repo}\ntwo\nthree\n`);
+  });
+
+  it("stops at the first non-zero exit and returns its command and output tail", async () => {
+    const failing = "echo out; echo err >&2; exit 3";
+    const result = await run(["true", failing, "touch never-ran.txt"]);
+    expect(result).toMatchObject({
+      ok: false,
+      command: failing,
+      exitCode: 3,
+      timedOut: false,
+    });
+    // Two pipes: their order is not guaranteed.
+    if (!result.ok)
+      expect(result.tail.split("\n").sort()).toEqual(["", "err", "out"]);
+    await expect(run(["test -e never-ran.txt"])).resolves.toMatchObject({
+      ok: false,
+    });
+  });
+
+  it("keeps only the last lines of a long output", async () => {
+    const result = await run(["seq 1 1000; exit 1"]);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    const lines = result.tail.trimEnd().split("\n");
+    expect(lines).toHaveLength(TAIL_LINES);
+    expect(lines.at(-1)).toBe("1000");
+  });
+
+  it("kills a command over the timeout, its children included, and fails", async () => {
+    const pidFile = join(repo, "child.pid");
+    const started = Date.now();
+    const result = await run(
+      [`sleep 30 & echo $! > ${pidFile}; echo started; wait`, "true"],
+      300,
+    );
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result).toMatchObject({
+      ok: false,
+      timedOut: true,
+      exitCode: null,
+      tail: "started\n",
+    });
+    const child = Number(readFileSync(pidFile, "utf8"));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(alive(child)).toBe(false);
+  });
+});
