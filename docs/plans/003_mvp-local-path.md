@@ -179,7 +179,7 @@ Gate: `pnpm check && pnpm build`
 - [x] C01 — `parseConfig` accepts the settings of Configuration Changes with their defaults and still rejects `escalators`
       Proves: each setting's default when absent; given values read back; an empty glob, a non-positive number and an `escalators` table are each a `ConfigError`.
       Accept: `pnpm build && node --input-type=module -e "import a from 'node:assert/strict';import {parseConfig as p,ConfigError as E} from './dist/index.js';const d=p('');a.deepEqual([d.gateTimeoutMs,d.review.maxRounds,d.review.maxSteps,d.review.timeoutMs,d.review.maxTokens,d.review.maxBranchTokens],[300000,3,20,600000,1000000,5000000]);const c=p('gate_timeout_ms=1\n[review]\nmax_tokens=2\n[tiers]\ndocs=[\'a/**\']\nloops.strategy=[\'s/**\']\nloops.feature=[\'b/**\']');a.deepEqual([c.gateTimeoutMs,c.review.maxTokens],[1,2]);a.ok(c.tiers.docs.includes('a/**')&&c.tiers.loops.strategy.includes('s/**')&&c.tiers.loops.feature.includes('b/**'));a.throws(()=>p('[[escalators]]\nname=\'x\'\ncommand=\'y\''),E)"`
-- [ ] C02 — The branch diff against its base comes back with its changed files, their text before and after, and a stable hash
+- [x] C02 — The branch diff against its base comes back with its changed files, their text before and after, and a stable hash
       Proves: base is the remote's default branch or a given ref, diffed from the merge base to `HEAD`; uncommitted changes are left out and reported; each file has path, status (added, modified, deleted, renamed) and line counts; `a/`/`b/` prefixes whatever the user's git config; equal diffs hash equal, different ones differ.
       Accept: `pnpm vitest run src/core/git.test.ts`
 - [x] C03 — Gate commands run in order, stop at the first failure and return its output tail; a timeout is a failure
@@ -197,7 +197,7 @@ Gate: `pnpm check && pnpm build`
       Proves: PRD-001 AC1, AC2, AC3 (classification), AC3b, AC7c, AC7d; the minimum tiers of the kind and loop table; `needsHuman` for high-risk, strategy, PRDs, an added plan, a non-box change to a merged PRD, plan or ADR and other feature-loop docs, and not for a box-only plan or `ROADMAP.md` change; `configSource` names `.spiral-review.toml` or the built-in defaults.
       Accept: `pnpm vitest run src/core/classify.test.ts`
       Depends: C05
-- [ ] C07 — Results by diff hash, rounds, dismissals and usage are saved and read back per branch under `.spiral-review/`, which is git-excluded
+- [x] C07 — Results by diff hash, rounds, dismissals and usage are saved and read back per branch under `.spiral-review/`, which is git-excluded
       Proves: each kind of state reads back what was saved, per branch, with `/` in branch names; `.spiral-review/` is added once to the repo's `info/exclude`, from a linked worktree too, never to `.gitignore`; an unreadable state file reads as empty.
       Accept: `pnpm vitest run src/core/state.test.ts`
 - [ ] C08 — The reviewer's diff leaves out docs, lockfiles and skipped paths, fits `max_diff_bytes` by priority and reports coverage
