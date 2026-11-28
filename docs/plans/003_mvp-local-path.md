@@ -58,22 +58,28 @@ Any failure of spiral-review itself ends as verdict `error` with one line, never
 
 ### Key Decisions
 
-| Decision               | Chosen Option                                                                                                                                   | Rationale                                                         |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Classification         | Kind, loop, tier, `needsHuman` by deterministic rules, each fired rule recorded                                                                 | PRD-001 and its amendment; decision log, risk tiers               |
-| Plans in the MVP       | Every added plan sets `needsHuman`; a change that only checks boxes in a plan or in `ROADMAP.md` does not                                       | PRD-001 amendment: plan risk rules wait for PRD-002               |
-| Docs                   | Left out of the reviewer's diff, own coverage line, "docs: not reviewed"                                                                        | PRD-001 Routing; decision log, docs paths                         |
-| High-risk in the MVP   | Standard review plus `needsHuman`                                                                                                               | Roadmap, MVP milestone                                            |
-| Blocking, IDs, dismiss | As built in `src/core/findings.ts`; dismissals per branch                                                                                       | ADR-003 D2, D3, D5                                                |
-| Hook                   | Reviews the uncommitted diff; sends only blocking findings; asks the coding agent to verify each, fix it or `dismiss` it; never posts to GitHub | ADR-001 D3, D4; ADR-003 D3                                        |
-| Statuses and digest    | `spiral-review/classification` and `spiral-review/verdict` on the reviewed head SHA; one comment found by its marker                            | PRD-001 Interface; decision log, digest                           |
-| Glob matching          | `path.matchesGlob` of Node 24                                                                                                                   | Plan's choice: no new dependency                                  |
-| Reviewer model         | Read through `Config` only                                                                                                                      | Plan's choice: the repo-level config question may move `[review]` |
-| State                  | JSON files under `.spiral-review/`, keyed by branch and by session; the directory is added to `.git/info/exclude`                               | Plan's choice; R13                                                |
-| Base of a branch       | The remote's default branch, or `--base <ref>`                                                                                                  | Plan's choice                                                     |
-| PR title and body      | `pr --create` passes `--title` and `--body-file` to `gh pr create`; the coding agent writes them                                                | Plan's choice; the digest has no change summary (decision log)    |
-| Tokens counted         | Every token the runner reports (input, output, reasoning, cache read and write)                                                                 | Plan's choice: subscriptions don't say how they weigh them        |
-| Cap inside a run       | The adapter reads the session totals while it waits and interrupts over the cap                                                                 | Plan's choice: totals otherwise arrive only when an attempt ends  |
+| Decision                   | Chosen Option                                                                                                                                                                                                         | Rationale                                                         |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Classification             | Kind, loop, tier, `needsHuman` by deterministic rules, each fired rule recorded                                                                                                                                       | PRD-001 and its amendment; decision log, risk tiers               |
+| Plans in the MVP           | Every added plan sets `needsHuman`; a change that only checks boxes in a plan or in `ROADMAP.md` does not                                                                                                             | PRD-001 amendment: plan risk rules wait for PRD-002               |
+| Docs                       | Left out of the reviewer's diff, own coverage line, "docs: not reviewed"                                                                                                                                              | PRD-001 Routing; decision log, docs paths                         |
+| High-risk in the MVP       | Standard review plus `needsHuman`                                                                                                                                                                                     | Roadmap, MVP milestone                                            |
+| Blocking, IDs, dismiss     | As built in `src/core/findings.ts`; dismissals per branch                                                                                                                                                             | ADR-003 D2, D3, D5                                                |
+| Hook                       | Reviews the uncommitted diff; sends only blocking findings; asks the coding agent to verify each, fix it or `dismiss` it; never posts to GitHub                                                                       | ADR-001 D3, D4; ADR-003 D3                                        |
+| Statuses and digest        | `spiral-review/classification` and `spiral-review/verdict` on the reviewed head SHA; one comment found by its marker                                                                                                  | PRD-001 Interface; decision log, digest                           |
+| Glob matching              | `path.matchesGlob` of Node 24                                                                                                                                                                                         | Plan's choice: no new dependency                                  |
+| Reviewer model             | Read through `Config` only                                                                                                                                                                                            | Plan's choice: the repo-level config question may move `[review]` |
+| State                      | JSON files under `.spiral-review/`, keyed by branch and by session; the directory is added to `.git/info/exclude`                                                                                                     | Plan's choice; R13                                                |
+| Base of a branch           | The remote's default branch, or `--base <ref>`                                                                                                                                                                        | Plan's choice                                                     |
+| PR title and body          | `pr --create` passes `--title` and `--body-file` to `gh pr create`; the coding agent writes them                                                                                                                      | Plan's choice; the digest has no change summary (decision log)    |
+| Tokens counted             | Every token the runner reports (input, output, reasoning, cache read and write)                                                                                                                                       | Plan's choice: subscriptions don't say how they weigh them        |
+| Cap inside a run           | The adapter reads the session totals while it waits and interrupts over the cap                                                                                                                                       | Plan's choice: totals otherwise arrive only when an attempt ends  |
+| Sensitive paths            | The decision log's list, plus `.spiral-review.toml`, the instructions file and agent config (`AGENTS.md`, `CLAUDE.md`, `REVIEW.md`, `.claude/**`, `.opencode/**`, `.codex/**`)                                        | PRD-001 Edge Cases; plan 002                                      |
+| Token caps                 | Settled here, not in PRD-003: 1,000,000 tokens per review, 5,000,000 per branch, every reviewer run on the branch counted, hook included. Unmeasured backstops, tuned from the usage C16 records                      | Owner, 2026-11-28; PRD-003 keeps the budget ledger                |
+| A failing gate             | Blocks like a blocking finding: its output tail goes to the coding agent, it counts as a round, no reviewer run                                                                                                       | Owner, 2026-11-28                                                 |
+| Round guards               | Our own count, per session in `hook` and per branch in `pr --create`, default 3; `stop_hook_active` is ignored. At the cap the turn ends with one line, or the PR opens with the open findings and `needs-human` (R6) | Owner, 2026-11-28; decision log                                   |
+| Failed-open review on `pr` | Verdict status `error` and `needs-human`                                                                                                                                                                              | Owner, 2026-11-28: unreviewed is never clear                      |
+| Use here before `init`     | C16 commits `.spiral-review.toml` (gates `pnpm check`) and a Stop hook in `.claude/settings.json` running `spiral-review hook`; the owner links the CLI and sets `review.model`                                       | Owner, 2026-11-28                                                 |
 
 ### Risks & Trade-offs
 
@@ -125,7 +131,7 @@ Each new module has its test file beside it.
 
 ### Configuration Changes
 
-Added to `.spiral-review.toml`; names and defaults are an [open question](#open-questions).
+Added to `.spiral-review.toml`:
 
 ```toml
 gate_timeout_ms = 300000        # per gate command
@@ -161,11 +167,7 @@ Unit tests per module with fakes: a temporary git repo for diffs; a fake `Review
 
 ## Open questions
 
-1. **Limits without PRD-003.** The roadmap gives the MVP caps to PRD-003. Recommended: this plan settles them (keys and defaults above, counting every reviewer run on the branch, hook included) and PRD-003 covers only the budget ledger. The defaults are unmeasured backstops; C16 records real usage to tune them. Otherwise C09 leaves the plan and waits for the PRD.
-2. **A failing gate.** Recommended: it blocks like a blocking finding, sends the output tail to the coding agent, counts as a round and skips the reviewer run. The other answer, report only, removes step 3's block and lets broken code reach the reviewer.
-3. **Round guards in the MVP** (roadmap open question). Recommended: our own count per session, default 3, ignoring `stop_hook_active`; at the cap the turn ends with one line. `pr --create` counts per branch with the same cap, then opens the PR with the open findings and `needs-human` (R6). Needs a decision log row.
-4. **A review that failed open on `pr`.** Recommended: verdict status `error` and `needs-human`, since unreviewed is never clear. The other answer leaves the label off and relies on the status.
-5. **Using it here before `init`.** Recommended: C16 commits `.spiral-review.toml` (gates `pnpm check`) and a Stop hook in `.claude/settings.json` running `spiral-review hook`; the owner links the CLI and sets `review.model`. Otherwise C16 leaves the plan and daily use waits for `init`.
+None.
 
 ## Execution
 
