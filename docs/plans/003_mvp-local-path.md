@@ -218,7 +218,7 @@ Gate: `pnpm check && pnpm build`
       Proves: an unchanged diff and config runs no gate and no reviewer (R8); a changed config does; a dismissed ID stops blocking on the next run, a reused result included, and is kept as rejected with its reason; reviewer decisions set `needsHuman`.
       Accept: `pnpm vitest run src/core/review-reuse.test.ts`
       Depends: C07, C11
-- [ ] C13 — A review stops at the token cap per review or per branch, says so and sets `needsHuman`
+- [x] C13 — A review stops at the token cap per review or per branch, says so and sets `needsHuman`
       Proves: every run's usage, failed runs included, adds to the branch total; a branch at `max_branch_tokens` gets no reviewer run; a run is capped at the lesser of `max_tokens` and what the branch has left; a capped review is verdict `error`, `needsHuman`, one line naming the cap.
       Accept: `pnpm vitest run src/core/limits.test.ts`
       Depends: C09, C12

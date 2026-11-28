@@ -25,9 +25,11 @@ import {
   type BranchDiff,
   type GitRunner,
 } from "./git.js";
+import { branchCapLine, cappedLine, runCap } from "./limits.js";
 import {
   emptyUsage,
   ReviewerError,
+  totalTokens,
   type Reviewer,
   type Usage,
 } from "./reviewer.js";
@@ -69,7 +71,7 @@ export interface ReviewOutcome {
   readonly rejected: readonly RejectedFinding[];
   /** Each sets `classification.needsHuman`. */
   readonly decisions: readonly Decision[];
-  /** Spent by this run's reviewer, a failed run included. */
+  /** Spent by this run's reviewer, a failed run included; added to the branch total. */
   readonly usage: Usage;
 }
 
@@ -210,6 +212,8 @@ async function review(
     usage: emptyUsage,
   });
 
+  const state =
+    branch === undefined ? undefined : (deps.state ?? openState(cwd));
   const run: Run = {
     cwd,
     signal,
@@ -220,10 +224,11 @@ async function review(
     deps,
     git,
     progress,
+    ledger: state && branch !== undefined ? { state, branch } : undefined,
   };
 
-  if (branch === undefined) return finish(await check(outcome, run), []);
-  const state = deps.state ?? openState(cwd);
+  if (state === undefined || branch === undefined)
+    return finish(await check(outcome, run), []);
   const key = resultKey(diff.hash, loaded);
   const saved = await state.readResult(branch, key, savedSchema);
   let result: ReviewOutcome;
@@ -334,6 +339,25 @@ interface Run {
   readonly deps: ReviewDeps;
   readonly git: GitRunner;
   readonly progress: (o: ReviewOutcome) => ReviewOutcome;
+  /** The branch's token total; unset on a detached `HEAD`. */
+  readonly ledger:
+    { readonly state: State; readonly branch: string } | undefined;
+}
+
+/** Verdict `error` and `needsHuman`, with `line` as the error. */
+function capped(
+  outcome: ReviewOutcome,
+  classification: Classification,
+  line: string,
+  reviewer: ReviewOutcome["reviewer"],
+): ReviewOutcome {
+  return {
+    ...outcome,
+    verdict: "error",
+    error: line,
+    reviewer,
+    classification: withNeedsHuman(classification, line),
+  };
 }
 
 /** Gates, then the reviewer when due. Findings before dismissals. */
@@ -349,6 +373,7 @@ async function check(
     deps,
     git,
     progress,
+    ledger,
   }: Run,
 ): Promise<ReviewOutcome> {
   let outcome = start;
@@ -394,6 +419,26 @@ async function check(
   const model = config.review.model;
   if (model === undefined) throw new Error(MODEL_HINT);
 
+  const spent = ledger
+    ? totalTokens((await ledger.state.readUsage(ledger.branch)).tokens)
+    : undefined;
+  const cap = runCap(config.review, spent);
+  if (cap === undefined)
+    return capped(
+      outcome,
+      classification,
+      branchCapLine(config.review, spent ?? 0),
+      {
+        ran: false,
+        why: "over max_branch_tokens",
+      },
+    );
+  // A failed write must not lose the review.
+  const record = async (usage: Usage) => {
+    if (ledger)
+      await ledger.state.addUsage(ledger.branch, usage).catch(() => undefined);
+  };
+
   const reviewer = deps.createReviewer(config);
   outcome = progress({ ...outcome, reviewer: { ran: true } });
   let result;
@@ -404,12 +449,17 @@ async function check(
       schema: reviewOutputSchema,
       model,
       cwd,
-      maxTokens: config.review.maxTokens,
+      maxTokens: cap.maxTokens,
       ...(signal === undefined ? {} : { signal }),
     });
   } catch (error) {
     if (error instanceof ReviewerError) {
-      progress({ ...outcome, usage: error.usage });
+      outcome = progress({ ...outcome, usage: error.usage });
+      await record(error.usage);
+      if (error.kind === "token-cap")
+        return capped(outcome, classification, cappedLine(config.review, cap), {
+          ran: true,
+        });
       throw new Error(`reviewer ${error.kind}: ${firstLine(error)}`, {
         cause: error,
       });
@@ -419,6 +469,7 @@ async function check(
     await reviewer.close().catch(() => undefined);
   }
   outcome = progress({ ...outcome, usage: result.usage });
+  await record(result.usage);
 
   const texts = await readFiles(
     diff,

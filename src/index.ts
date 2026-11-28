@@ -11,6 +11,7 @@ export * from "./core/reviewer.js";
 export * from "./core/findings.js";
 export * from "./core/config.js";
 export * from "./core/review.js";
+export * from "./core/limits.js";
 export * from "./core/classify.js";
 export * from "./core/selection.js";
 export * from "./core/state.js";
