@@ -207,7 +207,7 @@ Gate: `pnpm check && pnpm build`
 - [ ] C09 — An OpenCode reviewer run stops when its tokens exceed the cap it was given
       Proves: a review request takes an optional token cap; over it, counting every token kind of the session totals, the run is interrupted with a `ReviewerError` of its own kind carrying the usage; without a cap nothing changes.
       Accept: `pnpm vitest run src/adapters/opencode/token-cap.test.ts`
-- [ ] C10 — `gh` finds a branch's PR, creates one, keeps one digest comment, adds the label and posts commit statuses
+- [x] C10 — `gh` finds a branch's PR, creates one, keeps one digest comment, adds the label and posts commit statuses
       Proves: through an injected `gh` runner: the open PR of a branch, or none; `gh pr create` with title, body file and base; the comment carrying `<!-- spiral-review:digest v1 -->` created once, then edited in place; the `needs-human` label added; a status with context, state, description and target URL on a given SHA; a `gh` failure is one error line.
       Accept: `pnpm vitest run src/core/github.test.ts`
 - [ ] C11 — `runReview` gives a branch diff a verdict: gates first, no reviewer run for a trivial diff, the reviewer for the rest, and fails open
