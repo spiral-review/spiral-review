@@ -76,8 +76,8 @@ spiral-review records which findings the coding agent accepts or rejects, per le
 - **CLI:** TypeScript, distributed via npm (`npx spiral-review`), possibly also as a single binary via `bun build --compile`.
 - **Reviewer runners** behind an adapter interface. First adapter: [OpenCode](https://opencode.ai) via its official SDK `@opencode-ai/sdk` (server + client, sessions, per-prompt model selection, event stream, structured output with JSON Schema). Findings come back as typed JSON, not parsed Markdown. Other harnesses can be added later.
 - **Core as a library:** an agent-neutral core with a programmatic API; the CLI and coding-agent integrations are thin adapters.
-- **Claude Code integration:** a Stop hook. When the agent finishes a turn, spiral-review reviews the uncommitted diff. If the verdict is blocking, findings go back to the agent, which verifies them, fixes the valid ones and explains the rejected ones, in the same session. Round guards: skip when the diff is unchanged; cap consecutive blocking rounds.
-- **OpenCode integration (later):** a plugin with the same per-turn review, for users who code with OpenCode.
+- **Claude Code integration:** a ship procedure and a `gh pr create` guard. When the work is done, `spiral-review pr --create` reviews the branch. If the verdict is blocking, findings go back to the agent, which verifies them, fixes the valid ones and dismisses the rejected ones with reasons, then reruns. Round guards: skip when the diff is unchanged; cap blocking rounds per branch. No per-turn review: a turn is not a unit of work.
+- **OpenCode integration (later):** the same, for users who code with OpenCode.
 - **GitHub integration:** `spiral-review pr` runs locally, reviews the PR diff against its base branch, posts the digest as a PR comment via `gh`, and adds a `needs-human` label for high-risk changes. Keys and quota stay on your machine. A GitHub Action wrapping the same CLI may come later.
 - **Configuration layering:** built-in defaults < user config (`~/.config/spiral-review`) < repo config (`.spiral-review.toml`). `REVIEW.md` (path configurable) adds free-text instructions to every reviewer prompt. Built-in lens prompts can be overridden per repo.
 
@@ -87,13 +87,13 @@ spiral-review records which findings the coding agent accepts or rejects, per le
 | -------- | --------------------------------------------- |
 | `init`   | Create config for a repo                      |
 | `review` | Review the current diff                       |
-| `hook`   | Entry point for the Claude Code Stop hook     |
+| `hook`   | Coding-agent hooks (not in the MVP)           |
 | `pr`     | Review a GitHub PR and post the digest        |
 | `stats`  | Show accept/reject metrics per lens and model |
 
 ## Constraints
 
-- **No Claude subscription tokens.** Anthropic restricts subscription (OAuth) credentials to Claude Code and Claude.ai. spiral-review never uses them; it interacts with Claude Code only through its official hook mechanism. Reviewers run on whatever providers you configure in OpenCode.
+- **No Claude subscription tokens.** Anthropic restricts subscription (OAuth) credentials to Claude Code and Claude.ai. spiral-review never uses them; it interacts with Claude Code only through its official hook and skill mechanisms. Reviewers run on whatever providers you configure in OpenCode.
 - **Reviewer quality varies.** Review output is a peer review the coding agent must verify, not orders.
 - **Your code goes to your providers.** Reviewers send the diff and any repository files they read to the model providers you configure (e.g. via OpenCode), so their data policies apply. Use local models if code must not leave your machine.
 
