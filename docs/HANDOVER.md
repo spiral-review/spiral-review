@@ -1,19 +1,19 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 C14 (PR #41)
+Updated: 2026-11-28, plan 003 C16 (PR #42)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C15 are merged (the core review path with reuse, dismissals, decisions and token caps, the digest renderer, and `spiral-review review`; PRs #26–#41), plus a fix for racy reviewer tests (#31). C16 (`dismiss`) is in review. `node dist/bin.js review` reviews the current branch. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C16 are merged (the core review path with reuse, dismissals, decisions and token caps, the digest renderer, `spiral-review review` and `dismiss`; PRs #26–#42), plus a fix for racy reviewer tests (#31). `node dist/bin.js review` reviews the current branch. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
 Run: `pnpm install && pnpm check && pnpm build`
-Expect: typecheck, lint and format check clean; `Tests  400 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
+Expect: typecheck, lint and format check clean; `Tests  405 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
 
 ## Active chunk
 
-Plan 003 C16.
+Plan 003 C17.
 
 ## Next action
 
