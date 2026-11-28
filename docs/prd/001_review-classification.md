@@ -161,3 +161,16 @@ AC4–AC7 are post-MVP (escalators); the rest are MVP.
 - **AC7d**: Given a diff that only appends a `Made By: agent` row to `docs/decisions.md`, when classified, then loop is execution and the tier follows the execution rules.
 - **AC8**: Given `spiral-review pr` on a PR, when it completes, then commit statuses `spiral-review/classification` and `spiral-review/verdict` exist on the head SHA.
 - **AC8b**: Given `pr` where the review fails open, when it completes, then `spiral-review/verdict` is `error` on the head SHA.
+
+## Amendments
+
+### 2026-11-28: merge by risk
+
+Follows the [development process](../documentation/development_process.md) (PR cycle, Fast path, Loop of a path) and the decision log rows of 2026-11-28. The text above is unchanged; where they differ, this wins.
+
+- **`needsHuman` is the owner-approval gate.** The owner approves a PR when it is set; a PR without it needs none. Replaces R10's "read the digest carefully".
+- **Feature loop split** (tier rules table, "docs or mixed, feature"): the minimum tier stays standard. A PRD still always sets `needsHuman`. So does a change to a merged PRD, plan or ADR (a modified file, not an added one), except checking off execution chunks. A new plan sets it by risk: open questions, planned work on sensitive paths, or findings or decisions left by its docs review. PRD-002 settles these rules; until it lands every plan sets `needsHuman` (Routing: unreviewed is never clear).
+- **Loop rules copied from the process:** a `ROADMAP.md` change that only checks a step's box is execution. A decision log row that replaces an earlier one ("Replaces: …") is feature, whoever made it; the accepted gap in Edge Cases narrows to a reversal that doesn't name its row. `agent (questionable)` rows count as agent rows.
+- **Merge Policy:** a PR qualifies whatever its loop when `needsHuman` is false and the other conditions hold. Replaces "execution loop" and "feature and strategy never qualify": a plan can qualify (at least standard, so only with `max_tier = "standard"`); a strategy PR or a PRD never does. Still opt-in and default off; the default is revisited once merges under the owner's supervision have earned trust.
+- **GitHub Action in the MVP** (Non-Goals, Merge Policy prerequisites): the Action runs `pr` in CI on every push and posts the digest and statuses from its own identity. Whether local `pr` still posts statuses is for the Action's plan.
+- **Fast path:** no classification field and no new rule; the paths condition is the loop rule. When a PR claims the fast path, the reviewer checks the other conditions and reports a breach as a decision, which sets `needsHuman`. Post-MVP.
