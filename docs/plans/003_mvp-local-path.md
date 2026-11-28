@@ -176,7 +176,7 @@ None.
 
 Gate: `pnpm check && pnpm build`
 
-- [ ] C01 — `parseConfig` accepts the settings of Configuration Changes with their defaults and still rejects `escalators`
+- [x] C01 — `parseConfig` accepts the settings of Configuration Changes with their defaults and still rejects `escalators`
       Proves: each setting's default when absent; given values read back; an empty glob, a non-positive number and an `escalators` table are each a `ConfigError`.
       Accept: `pnpm build && node --input-type=module -e "import a from 'node:assert/strict';import {parseConfig as p,ConfigError as E} from './dist/index.js';const d=p('');a.deepEqual([d.gateTimeoutMs,d.review.maxRounds,d.review.maxSteps,d.review.timeoutMs,d.review.maxTokens,d.review.maxBranchTokens],[300000,3,20,600000,1000000,5000000]);const c=p('gate_timeout_ms=1\n[review]\nmax_tokens=2\n[tiers]\ndocs=[\'a/**\']\nloops.strategy=[\'s/**\']\nloops.feature=[\'b/**\']');a.deepEqual([c.gateTimeoutMs,c.review.maxTokens],[1,2]);a.ok(c.tiers.docs.includes('a/**')&&c.tiers.loops.strategy.includes('s/**')&&c.tiers.loops.feature.includes('b/**'));a.throws(()=>p('[[escalators]]\nname=\'x\'\ncommand=\'y\''),E)"`
 - [ ] C02 — The branch diff against its base comes back with its changed files, their text before and after, and a stable hash
