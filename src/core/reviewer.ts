@@ -12,6 +12,8 @@ export interface ReviewRequest<T> {
   readonly model: string;
   /** Repository root the reviewer may read. */
   readonly cwd: string;
+  /** Token cap for the whole review (all kinds, all attempts); over it the run stops with `token-cap`. */
+  readonly maxTokens?: number;
   readonly signal?: AbortSignal;
 }
 
@@ -45,6 +47,7 @@ export type ReviewerErrorKind =
   | "invalid-output"
   | "timeout"
   | "aborted"
+  | "token-cap"
   | "runner";
 
 /** Carries usage so far so callers can fail open (R7) and still count spend. */
@@ -72,6 +75,17 @@ export const emptyUsage: Usage = {
   steps: 0,
   attempts: 0,
 };
+
+/** Every token kind counts (plan 003). */
+export function totalTokens(tokens: Tokens): number {
+  return (
+    tokens.input +
+    tokens.output +
+    tokens.reasoning +
+    tokens.cacheRead +
+    tokens.cacheWrite
+  );
+}
 
 export function addUsage(a: Usage, b: Usage): Usage {
   return {

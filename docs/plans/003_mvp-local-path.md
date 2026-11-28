@@ -204,7 +204,7 @@ Gate: `pnpm check && pnpm build`
       Proves: docs, lockfiles, generated and skipped paths are left out and listed by name (AC7b: no docs reach the reviewer); a diff within `max_diff_bytes` goes whole; over it, whole-file diffs by priority (sensitive, source, tests) up to the limit, the rest listed; code coverage "reviewed n/m files"; docs coverage counted apart, never partial coverage.
       Accept: `pnpm vitest run src/core/selection.test.ts`
       Depends: C05
-- [ ] C09 — An OpenCode reviewer run stops when its tokens exceed the cap it was given
+- [x] C09 — An OpenCode reviewer run stops when its tokens exceed the cap it was given
       Proves: a review request takes an optional token cap; over it, counting every token kind of the session totals, the run is interrupted with a `ReviewerError` of its own kind carrying the usage; without a cap nothing changes.
       Accept: `pnpm vitest run src/adapters/opencode/token-cap.test.ts`
 - [x] C10 — `gh` finds a branch's PR, creates one, keeps one digest comment, adds the label and posts commit statuses
