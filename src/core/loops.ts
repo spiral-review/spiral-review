@@ -75,6 +75,16 @@ export function matchesAny(path: string, globs: readonly string[]): boolean {
   return globs.some((g) => matchesGlob(p, undot(g)));
 }
 
+/** Whether a file is docs: its path, and old path if renamed, match `docs` (the defaults and configured globs). */
+export function isDocs(
+  file: Pick<LoopFile, "path" | "oldPath">,
+  docs: readonly string[],
+): boolean {
+  return pathsOf(file).every((p) => matchesAny(p, docs));
+}
+
+const pathsOf = (file: Pick<LoopFile, "path" | "oldPath">) =>
+  file.oldPath === undefined ? [file.path] : [file.path, file.oldPath];
 const rule = (text: string): Reason => ({ source: "rule", text });
 const rank = (loop: Loop) => loops.indexOf(loop);
 
@@ -92,15 +102,11 @@ export function kindAndLoop(
   const results = files.map((file) => {
     const { loop, boxOnly, reason } = fileLoop(file, loopGlobs);
     if (reason !== undefined) reasons.push(rule(reason));
-    const paths = [
-      file.path,
-      ...(file.oldPath === undefined ? [] : [file.oldPath]),
-    ];
     return {
       path: file.path,
       ...(file.oldPath === undefined ? {} : { oldPath: file.oldPath }),
       status: file.status,
-      docs: paths.every((p) => matchesAny(p, docsGlobs)),
+      docs: isDocs(file, docsGlobs),
       loop,
       boxOnly,
     };
@@ -129,10 +135,7 @@ function fileLoop(
   file: LoopFile,
   globs: Record<Exclude<Loop, "execution">, readonly string[]>,
 ): { loop: Loop; boxOnly: boolean; reason?: string } {
-  const paths = [
-    file.path,
-    ...(file.oldPath === undefined ? [] : [file.oldPath]),
-  ];
+  const paths = pathsOf(file);
   const matches = (["strategy", "feature"] as const).flatMap((loop) =>
     globs[loop].flatMap((glob) =>
       paths
