@@ -1,19 +1,19 @@
 # Handover
 
-Updated: 2026-11-28, plan 003, fix after C03 (flaky reviewer tests)
+Updated: 2026-11-28, plan 003 C02 (PR #28)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01 (config settings, PR #26) and C03 (`runGates`, PR #27) are merged, and three racy reviewer tests that failed `main`'s gate under load are fixed. C02, C07 and C10 have open PRs. No CLI command uses the new modules yet. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01 (config settings, #26), C03 (`runGates`, #27), a fix for racy reviewer tests (#31) and C02 (`branchDiff` in `src/core/git.ts`, #28) are merged. C07 and C10 have open PRs. No CLI command uses the new modules yet. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
 Run: `pnpm install && pnpm check && pnpm build`
-Expect: typecheck, lint and format check clean; `Tests  104 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
+Expect: typecheck, lint and format check clean; `Tests  113 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
 
 ## Active chunk
 
-Plan 003 C02.
+Plan 003 C07.
 
 ## Next action
 
