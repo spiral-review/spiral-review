@@ -1,6 +1,6 @@
 # Handover
 
-Updated: 2026-11-28, roadmap aligned with the PR cycle and merge rule; PRDs 003–008 planned
+Updated: 2026-11-28, roadmap aligned with the PR cycle and merge rule; PRDs 003–008 planned, plan 003 written
 
 ## Where we are
 
@@ -17,13 +17,12 @@ None.
 
 ## Next action
 
-1. Draft and grill PRD-002 docs review (prompt below); merge it.
-2. Plan 003 for the MVP **Change classifier** (PRD-001 MVP scope with its amendment, ACs except AC4–AC7), then plan review, then execution. Thresholds, extra sensitive globs and skip globs come from `Config`; `.spiral-review.toml` and `LoadedConfig.instructionsPath` are sensitive paths; check the built-in sensitive globs cover `.claude/**`, `.opencode/**`, `.codex/**`; an `escalators` key stays a `ConfigError`.
-3. Plan and execute the MVP **Docs review** (PRD-002).
-4. Continue the ROADMAP MVP items in order: deterministic gates, `review` standard tier, limits (PRD-003 first, MVP part), Claude Code Stop hook, user-level config (needs the repo-level config decision), `init`, `pr` and `pr --create` (with the two commit statuses), `dismiss`.
-5. MVP **GitHub Action**: first settle the subscription terms, write the ADR superseding ADR-001 D5, then PRD-004.
-6. After the MVP, each from its PRD ([roadmap, PRDs](ROADMAP.md#prds)): PR watch (PRD-005), review quality (PRD-006), gauntlet (PRD-007). Also the fast-path check; review [ADR-004](adr/ADR-004_escalator-protocol.md) (escalator protocol v1, Proposed) against a concrete escalator (e.g. Jev); accept it (status Accepted, decision log row linking it, `Made By` owner) or revise; then build Escalators.
-7. Then the merge policy (PRD-008) once its triggers hold.
+1. Merge plan 003 (PR #25, no open questions), then `execute-plan docs/plans/003_mvp-local-path.md`: the MVP local path in 16 chunks (gates, change classifier, `review`, token caps, Stop hook, `pr` and `pr --create`, `dismiss`, this repo set up to use it). Its last chunk has an owner check.
+2. Draft and grill PRD-002 docs review (prompt below), merge it, then plan and execute the MVP **Docs review**. Independent of plan 003.
+3. Then the remaining MVP items: user-level config (needs the repo-level config decision), `init`.
+4. MVP **GitHub Action**: first settle the subscription terms, write the ADR superseding ADR-001 D5, then PRD-004.
+5. After the MVP, each from its PRD ([roadmap, PRDs](ROADMAP.md#prds)), written only when its feature is next: PR watch (PRD-005), review quality (PRD-006), gauntlet (PRD-007), budget ledger (PRD-003). Also the fast-path check; review [ADR-004](adr/ADR-004_escalator-protocol.md) (escalator protocol v1, Proposed) against a concrete escalator (e.g. Jev); accept it (status Accepted, decision log row linking it, `Made By` owner) or revise; then build Escalators.
+6. Then the merge policy (PRD-008) once its triggers hold.
 
 ### PRD-002 creation prompt
 
@@ -36,7 +35,7 @@ In a fresh session:
 - General design, toolchain: [ADR-001](adr/ADR-001_general-design.md), [ADR-002](adr/ADR-002_toolchain.md).
 - Findings schema, blocking rule, no verification step (with its revisit trigger), `dismiss`, large diffs: [ADR-003](adr/ADR-003_findings-and-review-policy.md).
 - PRD-001: kind, loop and tier axes, loop globs, routing, escalator protocol direction (ADR-004 proposed), statuses, merge policy direction; sandboxing out of scope.
-- 2026-11-28 ([decision log](decisions.md)): `needs-human` is the owner-approval gate; the merge policy stays opt-in and default off for now; a plan sets `needs-human` by risk; the GitHub Action is in the MVP; the fast path is checked by the reviewer.
+- 2026-11-28 ([decision log](decisions.md)): `needs-human` is the owner-approval gate; the merge policy stays opt-in and default off for now; a plan sets `needs-human` by risk; the GitHub Action is in the MVP; the fast path is checked by the reviewer; MVP token caps and round guards are settled in plan 003.
 - Risk tier rules, digest format, hook invocation, instructions file, `nit_cap` 5, `init` asks for the reviewer model: [decision log](decisions.md).
 - `docs/documentation/` is a read-only copy of agentfiles (agentfiles ADR-001 D7); local deviations go in the decision log.
 - Lockfiles stay high-risk and stay out of the reviewer diff (PR #10).
