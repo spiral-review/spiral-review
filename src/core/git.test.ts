@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -242,6 +243,25 @@ describe("branchDiff", () => {
     expect(d.files.find((f) => f.path === "s.txt")?.status).toBe("renamed");
     expect(d.diff).toBe(plain.diff);
     expect(d.hash).toBe(plain.hash);
+  });
+
+  it("reports a type change as one modified file", async () => {
+    const repo = cloned({ "a.txt": "a\n", "b.txt": "b\n" });
+    rmSync(join(repo, "a.txt"));
+    symlinkSync("b.txt", join(repo, "a.txt"));
+    write(repo, "c.txt", "c\n");
+    commit(repo);
+
+    const d = await branchDiff(repo);
+    expect(d.files.map((f) => [f.path, f.status])).toEqual([
+      ["a.txt", "modified"],
+      ["c.txt", "added"],
+    ]);
+    const a = d.files[0];
+    expect(a?.before).toBe("a\n");
+    expect(a?.after).toBe("b.txt");
+    expect(a?.diff.match(/^diff --git /gm)).toHaveLength(2);
+    expect(d.files[1]?.diff).toMatch(/^diff --git a\/c.txt b\/c.txt\n/);
   });
 
   it("hashes equal diffs equal and different ones differently", async () => {

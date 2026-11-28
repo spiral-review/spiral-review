@@ -224,9 +224,23 @@ function parseNumstat(
   return counts;
 }
 
-/** Splits a patch at its `diff --git` headers; content lines never start with one. */
-const splitPatch = (patch: string) =>
-  patch === "" ? [] : patch.split(/^(?=diff --git )/m);
+/**
+ * Splits a patch at its `diff --git` headers; content lines never start with one.
+ * A type change prints two sections (delete, add) under one header: they join.
+ */
+function splitPatch(patch: string): string[] {
+  const sections: string[] = [];
+  let header: string | undefined;
+  for (const section of patch === "" ? [] : patch.split(/^(?=diff --git )/m)) {
+    const first = section.slice(0, section.indexOf("\n"));
+    const last = sections.pop();
+    if (last === undefined) sections.push(section);
+    else if (first === header) sections.push(last + section);
+    else sections.push(last, section);
+    header = first;
+  }
+  return sections;
+}
 
 /** Reads blobs in one `git cat-file --batch`; a missing one reads as null. */
 async function readBlobs(
