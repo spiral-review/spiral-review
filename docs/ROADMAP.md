@@ -13,7 +13,10 @@ flowchart LR
     C -- "ship it" --> P[pr --create<br/>full review on branch diff]
     P -- blocking --> C
     P -- clear --> G[PR opened<br/>digest + label]
-    G --> D[Human decides<br/>merge / ask for changes]
+    G --> W[CI and watch<br/>each push reviewed]
+    W -- blocking --> C
+    W -- needs-human --> D[Owner decides<br/>approve / ask for changes]
+    W -- otherwise --> M[Merges without the owner]
     D -- changes --> C
 ```
 
@@ -21,9 +24,9 @@ flowchart LR
 2. **Code.** You only talk to the agent. After each turn the integration runs gates and, if the change is not trivial, a standard review of the uncommitted changes. Blocking findings go to the agent, which fixes or rejects them with reasons. You see one status line, nothing more.
 3. **Ship.** You tell the agent to ship (or type `/ship`); the installed ship procedure makes it run `spiral-review pr --create`. That reviews the whole branch against its base at the tier of the branch diff (gauntlet if high-risk).
    - Blocking findings: no PR is opened; the command prints them, saves them to `.spiral-review/`, exits non-zero. The agent fixes and reruns.
-   - Clear, or round cap reached: pushes the branch, opens the PR, posts the digest, adds `needs-human` when high-risk, when human decisions are listed, or when findings are unresolved (R10). Unresolved findings are listed in the digest, never hidden.
-4. **Decide.** You read one screen on the PR: what changed, tier, open findings, rejected findings with reasons, changes needing your decision. You merge or ask the agent for changes.
-5. **Iterate.** New pushes: `spiral-review pr` updates the same digest comment, reusing cached results when the diff is unchanged.
+   - Clear, or round cap reached: pushes the branch, opens the PR, posts the digest, adds `needs-human` by R10. Unresolved findings are listed in the digest, never hidden.
+4. **Watch.** The session that opened the PR watches it. Every push is reviewed again, in CI by the GitHub Action and locally by `spiral-review pr`: same digest comment, cached results when the diff is unchanged, findings returned to the session (R2), rounds counted across pushes (R6).
+5. **Decide.** Only a `needs-human` PR waits for you (R10). You read one screen: what changed, tier, open findings, rejected findings with reasons, changes needing your decision. You approve or ask the agent for changes. Any other PR merges without you, once green.
 
 ### Requirements
 
@@ -32,11 +35,11 @@ flowchart LR
 - **R3 - Quiet when fine:** a passing review is one status line.
 - **R4 - Fast per-turn review:** the per-turn hook runs only gates and the standard tier; the gauntlet runs only in `pr --create` / `review`.
 - **R5 - Agent-runnable commands:** machine-readable output, non-zero exit on blocking findings, results saved under `.spiral-review/`, never committed (R13).
-- **R6 - Bounded:** round caps end every review; after the cap, the decision moves to the human via the digest.
+- **R6 - Bounded:** round caps end every review, on a PR counted across its pushes; after the cap, the decision moves to the human via the digest.
 - **R7 - Never fail closed:** reviewer errors, timeouts and budget degradation are reported in one line and in the digest; work is never blocked by spiral-review failing.
 - **R8 - No double spend:** results are cached by diff hash; re-running on an unchanged diff costs no quota.
 - **R9 - One digest per PR,** updated in place.
-- **R10 - Humans own every merge:** high-risk changes get the full review within budget without asking first. `needs-human` is added when the PR is high-risk, touches feature- or strategy-loop docs ([PRD-001](prd/001_review-classification.md)), lists changes needing a human decision, or has unresolved findings (R6). It means "read the digest carefully", not "only these need a human". Exception: a repo whose owner opts into a merge policy (default off; see Auto-merge in [Later](#later)).
+- **R10 - `needs-human` is the owner-approval gate:** high-risk changes get the full review within budget without asking first. `needs-human` is set when the PR is a strategy PR or a PRD, is high-risk, changes an earlier loop's merged documents, lists changes needing a human decision, or has unresolved findings (R6); a plan sets it by risk ([PRD-001](prd/001_review-classification.md), Amendments). A PR without it needs no owner approval. A PR or push without a classification reads as unreviewed and is the owner's. spiral-review never merges: the repo's process does (the owner, the PR's session, or the opt-in merge policy, default off; see [Later](#later)).
 - **R11 - Same flow on every coding agent** (Claude Code, OpenCode, Codex).
 - **R12 - Agent behavior is installed, not instructed:** the user never writes prompts or rules to make the agent follow this flow. `init` installs, per coding agent:
   - **Ship procedure:** run `spiral-review pr --create`; on non-zero exit, read the findings, fix each or reject it with `spiral-review dismiss <id> "<reason>"`, rerun; when the PR opens, report link and tier.
@@ -71,6 +74,8 @@ In order; each item is a small PR. D-numbers refer to [ADR-001](adr/ADR-001_gene
 - [ ] **MVP** · **`init`** (north star 1, R12, R14): checks prerequisites (OpenCode, `gh`, auth, `spiral-review` on `PATH`), asks for the reviewer model (no built-in default) or takes it as a flag, writes it to user-level config, installs the coding-agent plugin (ship procedure, `gh pr create` guard, per-turn review); hook invocation in the [decision log](decisions.md).
 - [ ] **MVP** · **`pr` and `pr --create`** (D5, north star 3–5): branch review, PR creation, digest comment updated in place, `needs-human` label, commit statuses `spiral-review/classification` and `spiral-review/verdict` (PRD-001), result cache; digest format in the [decision log](decisions.md).
 - [ ] **MVP** · **`dismiss`** (ADR-003 D5): `spiral-review dismiss <id> "<reason>"` records a rejection per branch; dismissed IDs stop blocking and show as rejected in the digest.
+- [ ] **MVP** · **GitHub Action** (north star 4): runs `spiral-review pr` in CI on every push of a PR; digest and commit statuses come from an identity the coding agent can't use. Needs: [subscription terms](#open-questions); an ADR superseding ADR-001 D5 (no CI at first; reviewer auth on the runner); the PR round count ([round guards](#open-questions)).
+- [ ] **Fast-path check:** `pr` takes the PR's fast-path claim ([development process](documentation/development_process.md#fast-path)); the reviewer checks what the loop rule can't (no product behaviour change except a defect fix, no architecture-level decision, fits one PR) and reports a breach as a decision, so `needs-human`.
 - [ ] **Escalators** (PRD-001): commands (protocol v1) or library functions that run after the rules and can only raise the tier or set `needs-human`, each with a reason; `defineEscalator` helper. Needs: a concrete escalator (see learned escalator); [ADR-004](adr/ADR-004_escalator-protocol.md) (proposed) accepted before it ships.
 - [ ] **Reviewer evals:** a set of diffs with confirmed bugs (from past reverts and fixes); score every prompt, model or lens change against it before keeping it ([source][anthropic-review]). `stats` measures noise; this measures recall.
 - [ ] **Codex reviewer adapter** (D2): a second model family behind the `Reviewer` interface, e.g. a GPT reviewer for Claude Code users on a ChatGPT plan. `codex exec --output-schema` returns schema-checked JSON ([source][codex-exec]); a read-only sandbox may cover reviewer isolation for this backend. Needs: ChatGPT-plan terms for automated use; score it with reviewer evals.
@@ -106,8 +111,7 @@ Not planned now; to be re-evaluated later.
 Follow-ups with a known trigger.
 
 - **TypeScript 7:** move from 6.0 once typescript-eslint supports it ([#10940](https://github.com/typescript-eslint/typescript-eslint/issues/10940)).
-- **GitHub Action** wrapping the CLI (ADR-001 D5). Check OpenCode Go and Codex ChatGPT-plan terms first.
-- **Auto-merge** through an opt-in merge policy ([PRD-001](prd/001_review-classification.md), direction; own PRD). Triggers: reviewer metrics show low-risk reviews reliable; risk classifier proven; statuses posted by the GitHub Action or a GitHub App, which the coding agent can't impersonate (statuses posted with the user's `gh` token can be forged by it).
+- **Merge policy** ([PRD-001](prd/001_review-classification.md) with its amendments, direction; own PRD): opt-in, default off; merges PRs without `needs-human`, plans included. Triggers: reviewer metrics show low-risk reviews reliable; classifier proven; statuses from the GitHub Action (those posted with the user's `gh` token can be forged by the coding agent). The default is revisited once merges under the owner's supervision have earned trust.
 
 ## Open questions
 
@@ -126,11 +130,11 @@ Undecided. Each one closes with an ADR or a [decision log](decisions.md) entry.
 - **Degradation order** when a budget is exhausted.
 - **Shared quota:** with OpenCode for coding and reviewing, how the ledger accounts for coding usage so reviews don't starve it (or vice versa).
 - **Claude Code `/code-review`:** overlaps the review step (same-model, Claude quota, user-triggered). Compare against it in reviewer evals: spiral-review earns its keep only if a second model catches bugs it misses.
-- **Background and cloud agents:** the hook and `pr --create` run where the coding agent runs. A cloud session (e.g. Claude Code on the web) lacks the user-level plugin, OpenCode and the CLI, so it fails open and opens PRs with plain `gh pr create`: no review, no digest, no `needs-human`. PRs opened while the developer's machine is off wait too. Options: a `watch` mode on an always-on machine that reviews new PRs and pushes; the GitHub Action (Later). Either way a PR without a digest must read as unreviewed, not as clear.
+- **Background and cloud agents:** the hook and `pr --create` run where the coding agent runs. A cloud session (e.g. Claude Code on the web) lacks the user-level plugin, OpenCode and the CLI, so it fails open and opens PRs with plain `gh pr create`: no review, no digest, no `needs-human`. The GitHub Action (MVP) reviews those PRs in CI; a PR without a digest reads as unreviewed, not as clear. Open: the per-turn review there.
 - **Same-model review:** enforce or warn when a reviewer uses the coding agent's model?
-- **Round guards:** combine Claude Code's `stop_hook_active` input with the per-session round cap? Anthropic adds ([source][anthropic-review]): never repeat a finding already raised; after the first rounds, review only what changed since; in the last round before the cap, ask the author to reconsider the approach. At the cap, R6 applies.
+- **Round guards:** combine Claude Code's `stop_hook_active` input with the per-session round cap? Anthropic adds ([source][anthropic-review]): never repeat a finding already raised; after the first rounds, review only what changed since; in the last round before the cap, ask the author to reconsider the approach. At the cap, R6 applies. On a PR the cap counts rounds across pushes: where the count lives, so that the GitHub Action and local `pr` share it (leaning: the digest comment).
 - **Outcome guardrail:** track reverts of reviewed changes, so fewer findings can't hide more escaped bugs (Anthropic's guardrail is revert and incident rates, [source][anthropic-review])?
-- **Subscription terms:** whether OpenCode Go and ChatGPT plans (Codex) allow automated use. OpenAI recommends API keys for CI and ChatGPT auth only on trusted runners ([source][codex-exec]); relevant before any CI.
+- **Subscription terms:** whether OpenCode Go and ChatGPT plans (Codex) allow automated use. OpenAI recommends API keys for CI and ChatGPT auth only on trusted runners ([source][codex-exec]); decide before the GitHub Action (MVP).
 
 [anthropic-review]: https://claude.dev/blog/solving-code-review-at-anthropic/
 [codex-exec]: https://developers.openai.com/codex/noninteractive
