@@ -18,10 +18,10 @@ Documentation guidelines: `/docs/documentation/README.md`
 - tier: trivial / standard / high-risk. Avoid: level, priority.
 - gauntlet: the high-risk review (lenses plus consolidator). Avoid: deep review.
 - gates: lint, types and tests spiral-review runs in the reviewed repo before any LLM review. Not this repo's gate. Avoid: checks.
-- round: one blocking review and the coding agent's response; capped per session. Avoid: iteration.
+- round: one blocking review and the coding agent's response; capped per branch. Avoid: iteration.
 - digest: the single spiral-review PR comment. Avoid: summary, report.
 - integration: the per-coding-agent hooks or plugin calling the core. Avoid: plugin (that is the packaging).
-- round guards: the per-session limits on rounds (unchanged-diff skip, round cap). Avoid: loop guards.
+- round guards: the per-branch limits on rounds (unchanged-diff skip, round cap). Avoid: loop guards.
 - classification: a diff's kind, loop, tier and needs-human, with reasons. Avoid: label, score.
 - kind: docs, code or mixed, from paths. Avoid: type, category (findings have categories).
 - loop: the development-process loop of a change (strategy, feature, execution), from paths and decision log rows. Avoid: stage, phase; the review cycle is a round.

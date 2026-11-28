@@ -7,9 +7,6 @@ The target flow. Requirements below are binding for design; numbers and threshol
 ```mermaid
 flowchart LR
     S[init<br/>once per machine] --> C[Code with the agent]
-    C -- each turn --> H[Stop hook<br/>gates + standard review]
-    H -- blocking --> C
-    H -- ok --> C
     C -- "ship it" --> P[pr --create<br/>full review on branch diff]
     P -- blocking --> C
     P -- clear --> G[PR opened<br/>digest + label]
@@ -20,8 +17,8 @@ flowchart LR
     D -- changes --> C
 ```
 
-1. **Set up once.** `spiral-review init` checks prerequisites (OpenCode, `gh`, auth) and installs the coding-agent integration: the per-turn review, the ship procedure and the `gh pr create` guard (R12). Works with defaults; repo config is optional (R13). Scriptable, so a personal setup tool or a cloud machine's setup script can run it (R14).
-2. **Code.** You only talk to the agent. After each turn the integration runs gates and, if the change is not trivial, a standard review of the uncommitted changes. Blocking findings go to the agent, which fixes or rejects them with reasons. You see one status line, nothing more.
+1. **Set up once.** `spiral-review init` checks prerequisites (OpenCode, `gh`, auth) and installs the coding-agent integration: the ship procedure and the `gh pr create` guard (R12). Works with defaults; repo config is optional (R13). Scriptable, so a personal setup tool or a cloud machine's setup script can run it (R14).
+2. **Code.** You only talk to the agent. spiral-review doesn't review its turns (R4): work is reviewed once it is done, at ship. Under `execute-plan` each chunk is one branch, shipped by the orchestrator.
 3. **Ship.** You tell the agent to ship (or type `/ship`); the installed ship procedure makes it run `spiral-review pr --create`. That reviews the whole branch against its base at the tier of the branch diff (gauntlet if high-risk).
    - Blocking findings: no PR is opened; the command prints them, saves them to `.spiral-review/`, exits non-zero. The agent fixes and reruns.
    - Clear, or round cap reached: pushes the branch, opens the PR, posts the digest, adds `needs-human` by R10. Unresolved findings are listed in the digest, never hidden.
@@ -33,7 +30,7 @@ flowchart LR
 - **R1 - No new habits:** day to day you use only the agent and the PR page; `pr --create` replaces `gh pr create`.
 - **R2 - Findings never need a human relay:** they reach the coding agent through the integration or through command output it reads. Exception: only blocking findings are sent; the rest go to the digest (ADR-003 D3).
 - **R3 - Quiet when fine:** a passing review is one status line.
-- **R4 - Fast per-turn review:** the per-turn hook runs only gates and the standard tier; the gauntlet runs only in `pr --create` / `review`.
+- **R4 - Review finished work, not turns:** a branch is reviewed when its work is done (`pr --create`, `review`), never per turn: a turn is not a unit of work ([decision log](decisions.md), 2026-11-28).
 - **R5 - Agent-runnable commands:** machine-readable output, non-zero exit on blocking findings, results saved under `.spiral-review/`, never committed (R13).
 - **R6 - Bounded:** round caps end every review, on a PR counted across its pushes; token caps bound every review and every PR; after a cap, the decision moves to the human via the digest.
 - **R7 - Never fail closed:** reviewer errors, timeouts and budget degradation are reported in one line and in the digest; work is never blocked by spiral-review failing.
@@ -44,14 +41,12 @@ flowchart LR
 - **R12 - Agent behavior is installed, not instructed:** the user never writes prompts or rules to make the agent follow this flow. `init` installs, per coding agent:
   - **Ship procedure:** run `spiral-review pr --create`; on non-zero exit, read the findings, fix each or reject it with `spiral-review dismiss <id> "<reason>"`, rerun; when the PR opens, report link and tier.
   - **Guard:** a pre-tool hook blocks `gh pr create` (and equivalents) and points the agent to `spiral-review pr --create`. Deterministic: works even if the agent ignores the procedure.
-  - **Per-turn review:** the Stop hook (Claude Code, Codex) or `session.idle` plugin (OpenCode).
 
-  |                 | Claude Code                | OpenCode                                                 | Codex                                       |
-  | --------------- | -------------------------- | -------------------------------------------------------- | ------------------------------------------- |
-  | Packaging       | one plugin (skill + hooks) | one plugin (+ command)                                   | one plugin (skill + hooks)                  |
-  | Ship procedure  | skill `ship`, also `/ship` | custom command or `AGENTS.md` (skill support unverified) | skill `ship`                                |
-  | Guard           | `PreToolUse` hook          | `tool.execute.before`                                    | `PreToolUse` hook (Bash only)               |
-  | Per-turn review | `Stop` hook                | `session.idle` event (spike)                             | `Stop` hook (spike; hooks are experimental) |
+  |                | Claude Code                | OpenCode                                                 | Codex                         |
+  | -------------- | -------------------------- | -------------------------------------------------------- | ----------------------------- |
+  | Packaging      | one plugin (skill + hooks) | one plugin (+ command)                                   | one plugin (skill + hooks)    |
+  | Ship procedure | skill `ship`, also `/ship` | custom command or `AGENTS.md` (skill support unverified) | skill `ship`                  |
+  | Guard          | `PreToolUse` hook          | `tool.execute.before`                                    | `PreToolUse` hook (Bash only) |
 
   The plugins only call the CLI; logic stays in the core (ADR-001 D7).
 
@@ -70,9 +65,8 @@ In order; each item is a small PR, or several when it has a PRD ([PRDs](#prds)).
 - [ ] **MVP** · **Docs review** (PRD-002): reviews docs and the docs part of mixed changes, routed by the classification ([PRD-001](prd/001_review-classification.md)); docs are never sent to the code reviewer.
 - [ ] **MVP** · **`review`, standard tier:** one reviewer, one round, findings and verdict from the core ([ADR-003](adr/ADR-003_findings-and-review-policy.md)).
 - [ ] **MVP** · **Limits** (R6, plan 003): a token cap per review and per PR, enforced from the usage every reviewer run returns; reviewer steps and timeouts from config. At a cap the review stops, says so in one line and in the digest, and sets `needs-human`, like partial coverage (R7).
-- [ ] **MVP** · **Claude Code Stop hook** (D3, D4): thin adapter over the core; `hook` reviews uncommitted diff incl. untracked files; returns `{"decision":"block","reason":...}`; diff-hash guard, round cap, fail-open, verify-don't-obey instructions; sends only blocking findings (ADR-003 D3).
 - [ ] **MVP** · **User-level config** (D6, R13): `~/.config/spiral-review/config.toml` for personal settings and per-repo entries for repos without a `.spiral-review.toml`. Needs: [repo-level config](#open-questions) decided, then an ADR superseding D6.
-- [ ] **MVP** · **`init`** (north star 1, R12, R14): checks prerequisites (OpenCode, `gh`, auth, `spiral-review` on `PATH`), asks for the reviewer model (no built-in default) or takes it as a flag, writes it to user-level config, installs the coding-agent plugin (ship procedure, `gh pr create` guard, per-turn review); hook invocation in the [decision log](decisions.md).
+- [ ] **MVP** · **`init`** (north star 1, R12, R14): checks prerequisites (OpenCode, `gh`, auth, `spiral-review` on `PATH`), asks for the reviewer model (no built-in default) or takes it as a flag, writes it to user-level config, installs the coding-agent plugin (ship procedure, `gh pr create` guard).
 - [ ] **MVP** · **`pr` and `pr --create`** (D5, north star 3–5): branch review, PR creation, digest comment updated in place, `needs-human` label, commit statuses `spiral-review/classification` and `spiral-review/verdict` (PRD-001), result cache; digest format in the [decision log](decisions.md).
 - [ ] **MVP** · **`dismiss`** (ADR-003 D5): `spiral-review dismiss <id> "<reason>"` records a rejection per branch; dismissed IDs stop blocking and show as rejected in the digest.
 - [ ] **MVP** · **GitHub Action** (north star 4, PRD-004): runs `spiral-review pr` in CI on every push of a PR; digest and commit statuses come from an identity the coding agent can't use. Needs: [subscription terms](#open-questions); an ADR superseding ADR-001 D5 (no CI at first; reviewer auth on the runner); the PR round count ([round guards](#open-questions)).
@@ -82,8 +76,8 @@ In order; each item is a small PR, or several when it has a PRD ([PRDs](#prds)).
 - [ ] **Reviewer evals** (PRD-006): a set of diffs with confirmed bugs (from past reverts and fixes) and a set of clean diffs; score every prompt, model or lens change against both before keeping it ([source][anthropic-review]). `stats` measures noise; this measures recall, and findings on clean diffs that would cause a harmful change.
 - [ ] **Codex reviewer adapter** (D2): a second model family behind the `Reviewer` interface, e.g. a GPT reviewer for Claude Code users on a ChatGPT plan. `codex exec --output-schema` returns schema-checked JSON ([source][codex-exec]); a read-only sandbox may cover reviewer isolation for this backend. Needs: ChatGPT-plan terms for automated use; score it with reviewer evals.
 - [ ] **Gauntlet and consolidator** (PRD-007): lenses fan out in parallel, each with its own prompt and model, across providers; a consolidator model merges the findings, verifies them and drops false positives. Lenses, prompts and models are configurable (D6). Needs: reviewer evals.
-- [ ] **OpenCode plugin adapter** (D3, D4): spike first — verify a plugin can send findings into the active session on `session.idle`.
-- [ ] **Codex integration** (D3, D4): plugin with `PreToolUse` guard and `Stop` per-turn review. Spike first — hooks are behind a feature flag; verify `Stop` can block the turn and send findings to the agent.
+- [ ] **OpenCode plugin adapter** (R11, R12): ship procedure and `gh pr create` guard (`tool.execute.before`).
+- [ ] **Codex integration** (R11, R12): plugin with the ship procedure and a `PreToolUse` guard. Spike first — hooks are behind a feature flag.
 - [ ] **Reviewer isolation:** OpenCode permissions are not a sandbox (its threat model), so the read-only reviewer is best effort. Give reviewers no file tools (the diff plus files the core sends). Containment is not spiral-review's job: see Sandboxing in [Out of scope](#out-of-scope).
 - [ ] **Budget ledger and degradation** (PRD-003): per-reviewer, per-task and global budgets; degrade instead of skipping. Needs: budget units, ledger concurrency, degradation order, shared quota.
 - [ ] **`stats` and reviewer metrics** (PRD-006): accept/reject rates per lens and model; rounds to pass; tokens and cost per PR against its size; owner time per PR (approvals, comments, wait); repeated findings as candidates for a lint rule or an instructions-file line. Needs: accept/reject protocol.
@@ -132,6 +126,7 @@ Follow-ups with a known trigger.
 
 - **TypeScript 7:** move from 6.0 once typescript-eslint supports it ([#10940](https://github.com/typescript-eslint/typescript-eslint/issues/10940)).
 - **Merge policy** ([PRD-001](prd/001_review-classification.md) with its amendments, direction; PRD-008): opt-in, default off; merges PRs without `needs-human`, plans included. Triggers: reviewer metrics show low-risk reviews reliable; classifier proven; statuses from the GitHub Action (those posted with the user's `gh` token can be forged by the coding agent). The default is revisited once merges under the owner's supervision have earned trust.
+- **Per-turn review** (ADR-001 D3, D4): a Stop hook (Claude Code, Codex) or `session.idle` plugin (OpenCode) reviewing each turn's changes. Left the MVP ([decision log](decisions.md), 2026-11-28). Trigger: MVP use shows branch review comes too late.
 - **Scheduled review** of existing code (e.g. nightly), so old bugs surface before a PR's rounds find them. Trigger: the GitHub Action.
 
 ## Open questions
@@ -151,9 +146,9 @@ Undecided. Each one closes with an ADR or a [decision log](decisions.md) entry.
 - **Degradation order** when a budget is exhausted.
 - **Shared quota:** with OpenCode for coding and reviewing, how the ledger accounts for coding usage so reviews don't starve it (or vice versa).
 - **Claude Code `/code-review`:** overlaps the review step (same-model, Claude quota, user-triggered). Compare against it in reviewer evals: spiral-review earns its keep only if a second model catches bugs it misses.
-- **Background and cloud agents:** the hook and `pr --create` run where the coding agent runs. A cloud session (e.g. Claude Code on the web) lacks the user-level plugin, OpenCode and the CLI, so it fails open and opens PRs with plain `gh pr create`: no review, no digest, no `needs-human`. The GitHub Action (MVP) reviews those PRs in CI; a PR without a digest reads as unreviewed, not as clear. Open: the per-turn review there, and the PR watch when no session is alive (PRD-005).
+- **Background and cloud agents:** `pr --create` runs where the coding agent runs. A cloud session (e.g. Claude Code on the web) lacks the user-level plugin, OpenCode and the CLI, so it fails open and opens PRs with plain `gh pr create`: no review, no digest, no `needs-human`. The GitHub Action (MVP) reviews those PRs in CI; a PR without a digest reads as unreviewed, not as clear. Open: the PR watch when no session is alive (PRD-005).
 - **Same-model review** (PRD-007): enforce or warn when a reviewer uses the coding agent's model?
-- **Round guards:** the MVP counts its own rounds, per session and per branch, cap 3, and ignores Claude Code's `stop_hook_active` ([decision log](decisions.md)). Open: Anthropic adds ([source][anthropic-review]): never repeat a finding already raised; after the first rounds, review only what changed since; in the last round before the cap, ask the author to reconsider the approach; flag the class of bug, so every instance is fixed at once. At the cap, R6 applies. On a PR the cap counts rounds across pushes: where the count lives, so that the GitHub Action and local `pr` share it (leaning: the digest comment).
+- **Round guards:** the MVP counts its own rounds per branch, cap 3 ([decision log](decisions.md)). Open: Anthropic adds ([source][anthropic-review]): never repeat a finding already raised; after the first rounds, review only what changed since; in the last round before the cap, ask the author to reconsider the approach; flag the class of bug, so every instance is fixed at once. At the cap, R6 applies. On a PR the cap counts rounds across pushes: where the count lives, so that the GitHub Action and local `pr` share it (leaning: the digest comment).
 - **Outcome guardrail** (PRD-006): track reverts of reviewed changes, so fewer findings can't hide more escaped bugs (Anthropic's guardrail is revert and incident rates, [source][anthropic-review])?
 - **Owner backlog:** cap the open `needs-human` PRs, so coding agents don't outpace the owner? Detect duplicate PRs? Flag a diff that leaves its declared scope (a plan chunk's files), e.g. with an escalator? spiral-review's or the development process's?
 - **Subscription terms:** whether OpenCode Go and ChatGPT plans (Codex) allow automated use. OpenAI recommends API keys for CI and ChatGPT auth only on trusted runners ([source][codex-exec]); decide before the GitHub Action (MVP).
