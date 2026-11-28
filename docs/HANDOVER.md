@@ -1,19 +1,19 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 C02 (PR #28)
+Updated: 2026-11-28, plan 003 C07 (PR #29)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01 (config settings, #26), C03 (`runGates`, #27), a fix for racy reviewer tests (#31) and C02 (`branchDiff` in `src/core/git.ts`, #28) are merged. C07 and C10 have open PRs. No CLI command uses the new modules yet. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01 (config settings, #26), C02 (`branchDiff`, #28), C03 (`runGates`, #27), C07 (per-branch state in `src/core/state.ts`, #29) and a fix for racy reviewer tests (#31) are merged. C10 has an open PR. No CLI command uses the new modules yet. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
 Run: `pnpm install && pnpm check && pnpm build`
-Expect: typecheck, lint and format check clean; `Tests  113 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
+Expect: typecheck, lint and format check clean; `Tests  126 passed | 2 skipped` (the 2 skipped are opt-in live tests); build emits `dist/`.
 
 ## Active chunk
 
-Plan 003 C07.
+Plan 003 C10.
 
 ## Next action
 
@@ -47,6 +47,7 @@ In a fresh session:
 - Deferred (C01 review F1): `review.timeout_ms` accepts values above 2^31-1 ms, which `setTimeout` clamps to 1 ms; clamp where the reviewer timer is made (C09/C11). Gates already clamp.
 - Deferred (C03 review F2): a gate runs in its own session, so SIGINT/SIGTERM to spiral-review doesn't reach it; the commands (C15 onward) should kill the active gate group on those signals.
 - Deferred (flaky-test fix review F1): OpenCode reviewer `close()` before `connect` is a no-op, so a review in startup can start a server after `close()` returned; pre-existing, `close()` contract undocumented.
+- Deferred (C07 review F1): a branch name over 255 bytes URL-encoded makes state writes fail (ENAMETOOLONG, verdict `error`); hash or truncate long names.
 - **Subscription terms** (roadmap): whether OpenCode Go and ChatGPT plans allow automated use in CI. Blocks the MVP GitHub Action.
 - **Repo-level config** (roadmap): if decided as leaning, the `[review]` table moves to user-level config. Don't build new code on `review.model` in `.spiral-review.toml`; the classifier is unaffected.
 - See [roadmap open questions](ROADMAP.md#open-questions).

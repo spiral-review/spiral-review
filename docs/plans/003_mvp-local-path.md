@@ -197,7 +197,7 @@ Gate: `pnpm check && pnpm build`
       Proves: PRD-001 AC1, AC2, AC3 (classification), AC3b, AC7c, AC7d; the minimum tiers of the kind and loop table; `needsHuman` for high-risk, strategy, PRDs, an added plan, a non-box change to a merged PRD, plan or ADR and other feature-loop docs, and not for a box-only plan or `ROADMAP.md` change; `configSource` names `.spiral-review.toml` or the built-in defaults.
       Accept: `pnpm vitest run src/core/classify.test.ts`
       Depends: C05
-- [ ] C07 — Results by diff hash, rounds, dismissals and usage are saved and read back per branch under `.spiral-review/`, which is git-excluded
+- [x] C07 — Results by diff hash, rounds, dismissals and usage are saved and read back per branch under `.spiral-review/`, which is git-excluded
       Proves: each kind of state reads back what was saved, per branch, with `/` in branch names; `.spiral-review/` is added once to the repo's `info/exclude`, from a linked worktree too, never to `.gitignore`; an unreadable state file reads as empty.
       Accept: `pnpm vitest run src/core/state.test.ts`
 - [ ] C08 — The reviewer's diff leaves out docs, lockfiles and skipped paths, fits `max_diff_bytes` by priority and reports coverage
