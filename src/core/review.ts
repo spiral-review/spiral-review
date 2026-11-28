@@ -1,5 +1,7 @@
 // `runReview`: a branch diff's verdict. Gates, classification, the reviewer; fails open (R7).
-import { classify, type Classification } from "./classify.js";
+import { createHash } from "node:crypto";
+import { z } from "zod";
+import { classify, withNeedsHuman, type Classification } from "./classify.js";
 import {
   CONFIG_FILE,
   loadConfig as loadConfigFile,
@@ -7,8 +9,10 @@ import {
   type LoadedConfig,
 } from "./config.js";
 import {
+  decisionSchema,
   isRepoPath,
   resolveFindings,
+  reviewerFindingSchema,
   reviewOutputSchema,
   type Decision,
   type Finding,
@@ -16,6 +20,7 @@ import {
 import { runGates as runGateCommands, type GateResult } from "./gates.js";
 import {
   branchDiff as gitBranchDiff,
+  currentBranch as gitCurrentBranch,
   runGit,
   type BranchDiff,
   type GitRunner,
@@ -27,8 +32,14 @@ import {
   type Usage,
 } from "./reviewer.js";
 import { selectDiff, type Selection } from "./selection.js";
+import { openState, type Dismissal, type State } from "./state.js";
 
 export type Verdict = "clear" | "blocking" | "error";
+
+/** A finding the coding agent dismissed (ADR-003 D5). */
+export interface RejectedFinding extends Finding {
+  readonly reason: string;
+}
 
 export interface ReviewOutcome {
   readonly verdict: Verdict;
@@ -39,17 +50,24 @@ export interface ReviewOutcome {
   readonly mergeBase?: string;
   readonly head?: string;
   readonly hash?: string;
+  /** Whose saved state applies; unset on a detached `HEAD`, which keeps none. */
+  readonly branch?: string;
+  /** Gates and reviewer result reused from a run on the same diff and config (R8). */
+  readonly reused: boolean;
   /** Paths left out of the diff as uncommitted. */
   readonly uncommitted: readonly string[];
   readonly classification?: Classification;
   readonly selection?: Selection;
   /** Unset when the gates did not run. */
   readonly gates?: GateResult;
-  /** Whether a reviewer run was started, or why not. */
+  /** Whether a reviewer run was started, or why not; the saved one's when `reused`. */
   readonly reviewer:
     { readonly ran: true } | { readonly ran: false; readonly why: string };
-  /** Resolved, before dismissals. */
+  /** Resolved and not dismissed. */
   readonly findings: readonly Finding[];
+  /** Dismissed on this branch, with the reason. */
+  readonly rejected: readonly RejectedFinding[];
+  /** Each sets `classification.needsHuman`. */
   readonly decisions: readonly Decision[];
   /** Spent by this run's reviewer, a failed run included. */
   readonly usage: Usage;
@@ -69,8 +87,12 @@ export interface ReviewDeps {
   readonly loadConfig?: (root: string) => Promise<LoadedConfig>;
   readonly branchDiff?: (cwd: string, base?: string) => Promise<BranchDiff>;
   readonly runGates?: typeof runGateCommands;
-  /** Reads files outside the diff at `HEAD`, and backs the default `branchDiff`. */
+  /** Reads files outside the diff at `HEAD`, and backs the default `branchDiff` and `currentBranch`. */
   readonly git?: GitRunner;
+  /** Undefined on a detached `HEAD`. */
+  readonly currentBranch?: (cwd: string) => Promise<string | undefined>;
+  /** Saved results and dismissals; `openState(cwd)` when unset. */
+  readonly state?: State;
 }
 
 /** The reviewer's lens; the repo's instructions file follows it. */
@@ -135,9 +157,11 @@ export async function runReview(
 ): Promise<ReviewOutcome> {
   let outcome: ReviewOutcome = {
     verdict: "error",
+    reused: false,
     uncommitted: [],
     reviewer: { ran: false, why: "failed" },
     findings: [],
+    rejected: [],
     decisions: [],
     usage: emptyUsage,
   };
@@ -165,20 +189,170 @@ async function review(
   // Pure and cheap, so a gate failure still reports them.
   const classification = classify(diff.files, loaded);
   const selection = selectDiff(diff.files, config);
-  let outcome = progress({
+  const branch = await (
+    deps.currentBranch ?? ((dir) => gitCurrentBranch(dir, git))
+  )(cwd);
+  const outcome = progress({
     verdict: "error",
     base: diff.base,
     mergeBase: diff.mergeBase,
     head: diff.head,
     hash: diff.hash,
+    ...(branch === undefined ? {} : { branch }),
+    reused: false,
     uncommitted: diff.uncommitted,
     classification,
     selection,
     reviewer: { ran: false, why: "failed" },
     findings: [],
+    rejected: [],
     decisions: [],
     usage: emptyUsage,
   });
+
+  const run: Run = {
+    cwd,
+    signal,
+    loaded,
+    diff,
+    classification,
+    selection,
+    deps,
+    git,
+    progress,
+  };
+
+  if (branch === undefined) return finish(await check(outcome, run), []);
+  const state = deps.state ?? openState(cwd);
+  const key = resultKey(diff.hash, loaded);
+  const saved = await state.readResult(branch, key, savedSchema);
+  let result: ReviewOutcome;
+  if (saved) {
+    result = progress({
+      ...outcome,
+      ...saved,
+      verdict: saved.gates.ok ? verdictOf(saved.findings) : "blocking",
+      reused: true,
+    });
+  } else {
+    result = await check(outcome, run);
+    // An error is no review result, and may be transient: never saved.
+    if (result.verdict !== "error" && result.gates !== undefined) {
+      const toSave: Saved = {
+        gates: result.gates,
+        reviewer: result.reviewer,
+        findings: result.findings,
+        decisions: result.decisions,
+      };
+      // A cache: failing to save must not lose the review.
+      await state.saveResult(branch, key, toSave).catch(() => undefined);
+    }
+  }
+  return finish(result, await state.readDismissals(branch));
+}
+
+const savedSchema = z.object({
+  gates: z.union([
+    z.object({ ok: z.literal(true) }),
+    z.object({
+      ok: z.literal(false),
+      command: z.string(),
+      exitCode: z.int().nullable(),
+      timedOut: z.boolean(),
+      tail: z.string(),
+    }),
+  ]),
+  reviewer: z.union([
+    z.object({ ran: z.literal(true) }),
+    z.object({ ran: z.literal(false), why: z.string() }),
+  ]),
+  findings: z.array(
+    reviewerFindingSchema.extend({
+      id: z.string(),
+      cited: z.boolean(),
+      blocking: z.boolean(),
+    }),
+  ),
+  decisions: z.array(decisionSchema),
+});
+type Saved = Required<
+  Pick<ReviewOutcome, "gates" | "reviewer" | "findings" | "decisions">
+>;
+
+/** Diff hash, effective config, instructions file and lens: everything a review's result depends on. */
+function resultKey(hash: string, loaded: LoadedConfig): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        hash,
+        loaded.config,
+        loaded.instructionsPath,
+        loaded.instructions,
+        LENS,
+      ]),
+    )
+    .digest("hex");
+}
+
+const verdictOf = (findings: readonly Finding[]): Verdict =>
+  findings.some((f) => f.blocking) ? "blocking" : "clear";
+
+/** Applies dismissals and decisions to a result; gate failures and errors pass through. */
+function finish(
+  result: ReviewOutcome,
+  dismissals: readonly Dismissal[],
+): ReviewOutcome {
+  if (result.verdict === "error" || result.gates?.ok !== true) return result;
+  const reasons = new Map(dismissals.map((d) => [d.id, d.reason]));
+  const findings: Finding[] = [];
+  const rejected: RejectedFinding[] = [];
+  for (const f of result.findings) {
+    const reason = reasons.get(f.id);
+    if (reason === undefined) findings.push(f);
+    else rejected.push({ ...f, reason });
+  }
+  const classification = result.decisions.reduce<Classification | undefined>(
+    (c, d) => c && withNeedsHuman(c, `decision: ${d.title}`),
+    result.classification,
+  );
+  return {
+    ...result,
+    verdict: verdictOf(findings),
+    findings,
+    rejected,
+    ...(classification === undefined ? {} : { classification }),
+  };
+}
+
+interface Run {
+  readonly cwd: string;
+  readonly signal: AbortSignal | undefined;
+  readonly loaded: LoadedConfig;
+  readonly diff: BranchDiff;
+  readonly classification: Classification;
+  readonly selection: Selection;
+  readonly deps: ReviewDeps;
+  readonly git: GitRunner;
+  readonly progress: (o: ReviewOutcome) => ReviewOutcome;
+}
+
+/** Gates, then the reviewer when due. Findings before dismissals. */
+async function check(
+  start: ReviewOutcome,
+  {
+    cwd,
+    signal,
+    loaded,
+    diff,
+    classification,
+    selection,
+    deps,
+    git,
+    progress,
+  }: Run,
+): Promise<ReviewOutcome> {
+  let outcome = start;
+  const { config } = loaded;
 
   let gates: GateResult;
   try {

@@ -214,7 +214,7 @@ Gate: `pnpm check && pnpm build`
       Proves: a failing gate is verdict blocking with its tail and no reviewer run; a trivial diff runs no reviewer and is clear; a standard diff runs the reviewer once on the selected diff with the instructions file and is blocking only on blocking findings (ADR-003 D3); `review.model` unset, a reviewer error or any thrown error is verdict `error` with one line.
       Accept: `pnpm vitest run src/core/review.test.ts`
       Depends: C03, C06, C08
-- [ ] C12 — `runReview` reuses saved results and applies dismissals and decisions on every run
+- [x] C12 — `runReview` reuses saved results and applies dismissals and decisions on every run
       Proves: an unchanged diff and config runs no gate and no reviewer (R8); a changed config does; a dismissed ID stops blocking on the next run, a reused result included, and is kept as rejected with its reason; reviewer decisions set `needsHuman`.
       Accept: `pnpm vitest run src/core/review-reuse.test.ts`
       Depends: C07, C11

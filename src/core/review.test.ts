@@ -136,6 +136,8 @@ const run = async (s: Setup = {}) => {
         ? Promise.reject(s.gates)
         : Promise.resolve(s.gates ?? { ok: true });
     },
+    // No saved state: reuse and dismissals are review-reuse.test.ts's.
+    currentBranch: () => Promise.resolve(undefined),
   };
   const result = await runReview({ cwd: "/repo" }, deps);
   return { result, reviewer, gateCalls, configs };
@@ -362,6 +364,7 @@ describe("runReview fails open", () => {
       branchDiff: () =>
         Promise.reject(new Error("git diff: unexpected output")),
       runGates: () => Promise.resolve({ ok: true }),
+      currentBranch: () => Promise.resolve(undefined),
     };
     const diff = await runReview({ cwd: "/repo" }, failing);
     expect(diff).toMatchObject({
