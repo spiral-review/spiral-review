@@ -71,8 +71,11 @@ const plural = (n: number, word: string) =>
 const place = (f: Finding) =>
   f.line > 0 ? `${f.file}:${String(f.line)}` : f.file;
 
-/** The text output: the uncommitted note, then one status line or the blocking findings. */
-export function formatOutcome(o: ReviewOutcome): string {
+/** The text output: the uncommitted note, then one status line or the blocking findings; `again` is the command to rerun. */
+export function formatOutcome(
+  o: ReviewOutcome,
+  again = "spiral-review review",
+): string {
   const lines: string[] = [];
   if (o.uncommitted.length > 0) {
     const shown = o.uncommitted.slice(0, 3).map(oneLine).join(", ");
@@ -118,7 +121,7 @@ export function formatOutcome(o: ReviewOutcome): string {
       : `exit ${String(o.gates.exitCode)}`;
     lines.push(`Gate failed: ${o.gates.command} (${why})`);
     if (o.gates.tail.trim() !== "") lines.push(o.gates.tail.trimEnd());
-    lines.push("Fix it, commit and run `spiral-review review` again.");
+    lines.push(`Fix it, commit and run \`${again}\` again.`);
     return lines.join("\n");
   }
   lines.push(`${plural(blocking.length, "blocking finding")}:`);
@@ -127,7 +130,7 @@ export function formatOutcome(o: ReviewOutcome): string {
     lines.push(`  Failure: ${oneLine(f.failureScenario ?? "")}`);
   }
   lines.push(
-    'Verify each finding in the code. Fix a real one, commit and run `spiral-review review` again; dismiss a wrong one with `spiral-review dismiss <id> "<reason>"`.',
+    `Verify each finding in the code. Fix a real one, commit and run \`${again}\` again; dismiss a wrong one with \`spiral-review dismiss <id> "<reason>"\`.`,
   );
   return lines.join("\n");
 }

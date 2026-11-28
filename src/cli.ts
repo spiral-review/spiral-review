@@ -1,6 +1,6 @@
 import { Command } from "@commander-js/extra-typings";
 import { dismissCommand } from "./commands/dismiss.js";
-import { prCommand } from "./commands/pr.js";
+import { prCommand, prCreateCommand } from "./commands/pr.js";
 import { reviewCommand } from "./commands/review.js";
 import { withSignals } from "./commands/signals.js";
 import type { GhRunner } from "./core/github.js";
@@ -93,20 +93,30 @@ export function createProgram(deps: CliDeps = {}): Command {
     .command("pr")
     .description("Review a pull request and post the digest")
     .option("--create", "review the branch, then open the PR")
-    .action(async (options) => {
-      if (options.create) {
-        io.err("spiral-review pr --create: not implemented yet");
+    .option("--title <title>", "the new PR's title (with --create)")
+    .option("--body-file <file>", "the new PR's body (with --create)")
+    .option(
+      "--base <branch>",
+      "the new PR's base (with --create; default: the remote's default branch)",
+    )
+    .action(async ({ create, ...options }) => {
+      const run = {
+        ...deps.review,
+        ...io,
+        ...(deps.gh === undefined ? {} : { gh: deps.gh }),
+      };
+      if (!create && Object.keys(options).length > 0) {
+        io.err(
+          "spiral-review pr: --title, --body-file and --base need --create",
+        );
         exit(1);
         return;
       }
       exit(
         await withSignals((signal) =>
-          prCommand({
-            ...deps.review,
-            ...io,
-            signal,
-            ...(deps.gh === undefined ? {} : { gh: deps.gh }),
-          }),
+          create
+            ? prCreateCommand(options, { ...run, signal })
+            : prCommand({ ...run, signal }),
         ),
       );
     });
