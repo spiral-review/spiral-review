@@ -33,13 +33,16 @@ function clip(text: string, max: number): string {
 
 /**
  * Untrusted text as inline Markdown: one line, no HTML, no emphasis, links or code,
- * no @-mention or issue reference.
+ * no @-mention or issue reference; at a line's start, no block (heading, list, setext underline).
  */
 function md(text: string, max = MAX_TEXT): string {
   return clip(text, max)
     .replace(/[&<>]/g, (c) => entities[c] ?? c)
     .replace(/[\\`*_[\]~|]/g, "\\$&")
-    .replace(/[@#](?=\w)/g, `$&${ZWSP}`);
+    .replace(/^[#+\-=]/, "\\$&")
+    .replace(/^(\d+)([.)])/, "$1\\$2")
+    .replace(/[@#](?=\w)/g, `$&${ZWSP}`)
+    .replace(/\b(gh-)(?=\d)/gi, `$1${ZWSP}`);
 }
 
 /** Untrusted text as a code span its backticks can't close. */
@@ -136,12 +139,12 @@ function gates(o: ReviewOutcome): string {
 
 function reviewer(o: ReviewOutcome): string {
   const r = o.reviewer;
-  const text = o.reused
-    ? "reused (same diff and config)"
-    : r.ran
-      ? `ran · ${String(totalTokens(o.usage.tokens))} tokens`
-      : `not run (${md(r.why)})`;
-  return `**Reviewer:** ${text}`;
+  const run = !r.ran
+    ? `not run (${md(r.why)})`
+    : o.reused
+      ? "ran"
+      : `ran · ${String(totalTokens(o.usage.tokens))} tokens`;
+  return `**Reviewer:** ${run}${o.reused ? " · reused (same diff and config)" : ""}`;
 }
 
 /** The digest comment's Markdown, starting with `DIGEST_MARKER`. Reviewer, path and gate text is escaped. */

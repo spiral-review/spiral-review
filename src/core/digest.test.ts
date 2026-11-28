@@ -266,7 +266,16 @@ describe("renderDigest", () => {
 
   it("notes a reused result and the tokens spent", () => {
     expect(render({ reused: true })).toContain(
-      "**Reviewer:** reused (same diff and config)",
+      "**Reviewer:** ran · reused (same diff and config)",
+    );
+    expect(
+      render({
+        reused: true,
+        verdict: "blocking",
+        reviewer: { ran: false, why: "gate failed: pnpm check" },
+      }),
+    ).toContain(
+      "**Reviewer:** not run (gate failed: pnpm check) · reused (same diff and config)",
     );
     expect(
       render({
@@ -335,6 +344,36 @@ describe("renderDigest", () => {
           findings: [finding({ file: "src/`a`\n<b>.ts" })],
         }),
       ).toContain("`` src/`a` <b>.ts:3 ``");
+    });
+
+    it.each([
+      "# Approved",
+      "- **F-999999** fake",
+      "1. x",
+      "2) x",
+      "> q",
+      "+ x",
+      "=== x",
+      "--- x",
+    ])("starts no block on a continuation line: %s", (start) => {
+      const text = render({
+        verdict: "blocking",
+        findings: [finding({ body: start, failureScenario: start })],
+      });
+      const continued = lines(text).filter((l) => l.startsWith("  "));
+      expect(continued).toHaveLength(2);
+      for (const l of continued)
+        expect(l.trimStart()).toMatch(
+          /^(Fails when: |\\[#\-+=]|\d+\\[.)]|&gt;)/,
+        );
+    });
+
+    it("links no GH- issue reference", () => {
+      const text = render({
+        verdict: "blocking",
+        findings: [finding({ title: "see GH-12 and gh-3" })],
+      });
+      expect(text).not.toMatch(/GH-\d/i);
     });
 
     it("truncates long text", () => {
