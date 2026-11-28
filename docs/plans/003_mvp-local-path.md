@@ -210,7 +210,7 @@ Gate: `pnpm check && pnpm build`
 - [x] C10 — `gh` finds a branch's PR, creates one, keeps one digest comment, adds the label and posts commit statuses
       Proves: through an injected `gh` runner: the open PR of a branch, or none; `gh pr create` with title, body file and base; the comment carrying `<!-- spiral-review:digest v1 -->` created once, then edited in place; the `needs-human` label added; a status with context, state, description and target URL on a given SHA; a `gh` failure is one error line.
       Accept: `pnpm vitest run src/core/github.test.ts`
-- [ ] C11 — `runReview` gives a branch diff a verdict: gates first, no reviewer run for a trivial diff, the reviewer for the rest, and fails open
+- [x] C11 — `runReview` gives a branch diff a verdict: gates first, no reviewer run for a trivial diff, the reviewer for the rest, and fails open
       Proves: a failing gate is verdict blocking with its tail and no reviewer run; a trivial diff runs no reviewer and is clear; a standard diff runs the reviewer once on the selected diff with the instructions file and is blocking only on blocking findings (ADR-003 D3); `review.model` unset, a reviewer error or any thrown error is verdict `error` with one line.
       Accept: `pnpm vitest run src/core/review.test.ts`
       Depends: C03, C06, C08
