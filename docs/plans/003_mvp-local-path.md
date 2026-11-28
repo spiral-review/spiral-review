@@ -182,7 +182,7 @@ Gate: `pnpm check && pnpm build`
 - [ ] C02 — The branch diff against its base comes back with its changed files, their text before and after, and a stable hash
       Proves: base is the remote's default branch or a given ref, diffed from the merge base to `HEAD`; uncommitted changes are left out and reported; each file has path, status (added, modified, deleted, renamed) and line counts; `a/`/`b/` prefixes whatever the user's git config; equal diffs hash equal, different ones differ.
       Accept: `pnpm vitest run src/core/git.test.ts`
-- [ ] C03 — Gate commands run in order, stop at the first failure and return its output tail; a timeout is a failure
+- [x] C03 — Gate commands run in order, stop at the first failure and return its output tail; a timeout is a failure
       Proves: commands run through the shell in the repo root, in order; the first non-zero exit stops the rest and returns its command and output tail; a command over `gate_timeout_ms` is killed and fails; no gates pass.
       Accept: `pnpm vitest run src/core/gates.test.ts`
 - [ ] C04 — A diff's kind and loop follow PRD-001, its amendment and the decision log, decision log rows and box-only changes included
