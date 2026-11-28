@@ -1,10 +1,10 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 C18 (PR #44)
+Updated: 2026-11-28, plan 003 C19 (PR #45); plan 003 done
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done. Plan 003 (MVP local path, 19 chunks) is executing: C01–C18 are merged (the core review path with reuse, dismissals, decisions and token caps, the digest, and the commands `review`, `dismiss`, `pr` and `pr --create`; PRs #26–#44), plus a fix for racy reviewer tests (#31). C19 sets this repo up to use it. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done, and plan 003 (MVP local path) is done: gates, change classifier, `review` (standard tier, result reuse, token caps), `dismiss`, `pr` and `pr --create` with digest, `needs-human` label and both statuses (PRs #26–#45, plus #31 fixing racy reviewer tests). This repo reviews itself through `.spiral-review.toml` (gates `pnpm check`). `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
@@ -13,17 +13,23 @@ Expect: typecheck, lint and format check clean; `Tests  433 passed | 2 skipped` 
 
 ## Active chunk
 
-Plan 003 C19.
+None.
 
 ## Next action
 
-1. `execute-plan docs/plans/003_mvp-local-path.md merge`: C19, this repo set up to use spiral-review; it has an owner check, so its PR waits for the owner.
-2. In agentfiles: `execute-plan` runs `spiral-review pr --create` per chunk instead of `gh pr create` (once plan 003's C18 lands); `development_process.md` gains the exception that a plan change only checking chunk boxes is execution (decision log, 2026-11-28).
+1. Use spiral-review on this repo's branches (below).
+2. In agentfiles: `execute-plan` runs `spiral-review pr --create` per chunk instead of `gh pr create`; `development_process.md` gains the exception that a plan change only checking chunk boxes is execution (decision log, 2026-11-28).
 3. Draft and grill PRD-002 docs review (prompt below), merge it, then plan and execute the MVP **Docs review**. Independent of plan 003.
 4. Then the remaining MVP items: user-level config (needs the repo-level config decision), `init`.
 5. MVP **GitHub Action**: first settle the subscription terms, write the ADR superseding ADR-001 D5, then PRD-004.
 6. After the MVP, each from its PRD ([roadmap, PRDs](ROADMAP.md#prds)), written only when its feature is next: PR watch (PRD-005), review quality (PRD-006), gauntlet (PRD-007), budget ledger (PRD-003). Also the fast-path check; review [ADR-004](adr/ADR-004_escalator-protocol.md) (escalator protocol v1, Proposed) against a concrete escalator (e.g. Jev); accept it (status Accepted, decision log row linking it, `Made By` owner) or revise; then build Escalators.
 7. Then the merge policy (PRD-008) once its triggers hold.
+
+### Using spiral-review here
+
+1. `pnpm build && pnpm link --global` (or put `dist/bin.js` on `PATH` as `spiral-review`); rebuild after pulling.
+2. Set the reviewer model: `model = "provider/model"` under `[review]` in `.spiral-review.toml`, kept local (not committed: repo-level config is undecided). OpenCode 2.x must be logged in.
+3. When a branch is done: `spiral-review pr --create --title "<conventional title>" --body-file <file>`. Blocking findings print and exit 1: fix them, or `spiral-review dismiss <id> "<reason>"`, and run it again; after 3 blocking runs the PR opens anyway with `needs-human`. On an open PR, `spiral-review pr` re-reviews and updates the digest and statuses. `spiral-review review` reviews without GitHub.
 
 ### PRD-002 creation prompt
 
@@ -44,6 +50,7 @@ In a fresh session:
 
 ## Open questions
 
+- **Agent decisions to confirm** (decision log, `agent (questionable)` rows of plan 003): notably `pr --create` exits 1 when it opens the PR at the round cap; every blocking `pr --create` run counts as a round, a reused one included; saved gate failures are reused on an unchanged diff; secret files and test-runner config are sensitive paths; this repo's gates are `pnpm check` only.
 - Deferred (flaky-test fix review F1): OpenCode reviewer `close()` before `connect` is a no-op, so a review in startup can start a server after `close()` returned; pre-existing, `close()` contract undocumented.
 - Deferred (C07 review F1): a branch name over 255 bytes URL-encoded makes state writes fail (ENAMETOOLONG, verdict `error`); hash or truncate long names.
 - Deferred (C10 review F3): `findPr` matches the head branch name only, so a fork PR with the same name can match; C17's head-SHA check limits the harm.
