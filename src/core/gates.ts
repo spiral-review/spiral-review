@@ -135,5 +135,5 @@ function tailOf(output: string): string {
   return lines
     .slice(Math.max(0, end - TAIL_LINES))
     .join("\n")
-    .slice(-TAIL_CHARS);
+    .slice(0, TAIL_CHARS);
 }
