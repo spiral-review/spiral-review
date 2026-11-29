@@ -4,7 +4,7 @@ Updated: 2026-11-28, plan 003 C19 (PR #45); plan 003 done
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done, and plan 003 (MVP local path) is done: gates, change classifier, `review` (standard tier, result reuse, token caps), `dismiss`, `pr` and `pr --create` with digest, `needs-human` label and both statuses (PRs #26–#45, plus #31 fixing racy reviewer tests). This repo reviews itself through `.spiral-review.toml` (gates `pnpm check`). `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done, and plan 003 (MVP local path) is done: gates, change classifier, `review` (standard tier, result reuse, token caps), `dismiss`, `pr` and `pr --create` with digest, `needs-human` label and both statuses (PRs #26–#45, plus #31 fixing racy reviewer tests). This repo reviews itself through `.spiral-review.toml` (gates `pnpm check`); the C19 owner check passed live with `opencode-go/deepseek-v4-pro` (a planted bug refused, then PR, digest and statuses posted; the `needs-human` label path was not due, so not yet seen live). #46 keeps nested worktrees (`.worktrees/`, `.claude/`) out of the gate. `docs/documentation/` matches agentfiles main (53a6873).
 
 ## Prove it
 
