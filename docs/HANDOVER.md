@@ -27,7 +27,7 @@ None.
 
 ### Using spiral-review here
 
-1. `pnpm build && pnpm link --global` (or put `dist/bin.js` on `PATH` as `spiral-review`); rebuild after pulling.
+1. `pnpm build`, then a wrapper on `PATH` (pnpm 12 has no `link --global`): `printf '#!/bin/sh\nexec node %s/dist/bin.js "$@"\n' "$PWD" > ~/.local/bin/spiral-review && chmod +x ~/.local/bin/spiral-review` (Node 24+). Rebuild after pulling.
 2. Set the reviewer model: `model = "provider/model"` under `[review]` in `.spiral-review.toml`, kept local (not committed: repo-level config is undecided). OpenCode 2.x must be logged in.
 3. When a branch is done: `spiral-review pr --create --title "<conventional title>" --body-file <file>`. Blocking findings print and exit 1: fix them, or `spiral-review dismiss <id> "<reason>"`, and run it again; after 3 blocking runs the PR opens anyway with `needs-human`. On an open PR, `spiral-review pr` re-reviews and updates the digest and statuses. `spiral-review review` reviews without GitHub.
 
