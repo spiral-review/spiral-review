@@ -1,0 +1,2 @@
+# `pnpm build` is no gate: it deletes the dist/ a linked CLI runs from.
+gates = ["pnpm check"]
