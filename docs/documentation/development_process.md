@@ -65,4 +65,6 @@ Exception: a change to `docs/decisions.md` that only appends `Made By: agent` ro
 
 Exception: a change to `ROADMAP.md` that only checks a step's box is execution; it goes in the PR of the step's last chunk. Any other change to it is strategy.
 
+Exception: a change to a plan that only checks its execution chunks' boxes is execution; it goes in the chunk's PR. Any other change to a merged plan is feature.
+
 Classification, tiers, escalators and the merge policy live in spiral-review (its PRD-001); only this convention lives here.

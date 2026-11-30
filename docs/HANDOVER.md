@@ -1,10 +1,10 @@
 # Handover
 
-Updated: 2026-11-28, plan 003 C19 (PR #45); plan 003 done
+Updated: 2026-11-30, common documentation synced (box-only plan changes)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done, and plan 003 (MVP local path) is done: gates, change classifier, `review` (standard tier, result reuse, token caps), `dismiss`, `pr` and `pr --create` with digest, `needs-human` label and both statuses (PRs #26–#45, plus #31 fixing racy reviewer tests). This repo reviews itself through `.spiral-review.toml` (gates `pnpm check`); the C19 owner check passed live with `opencode-go/deepseek-v4-pro` (a planted bug refused, then PR, digest and statuses posted; the `needs-human` label path was not due, so not yet seen live). #46 keeps nested worktrees (`.worktrees/`, `.claude/`) out of the gate. `docs/documentation/` matches agentfiles main (53a6873).
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done, and plan 003 (MVP local path) is done: gates, change classifier, `review` (standard tier, result reuse, token caps), `dismiss`, `pr` and `pr --create` with digest, `needs-human` label and both statuses (PRs #26–#45, plus #31 fixing racy reviewer tests). This repo reviews itself through `.spiral-review.toml` (gates `pnpm check`); the C19 owner check passed live with `opencode-go/deepseek-v4-pro` (a planted bug refused, then PR, digest and statuses posted; the `needs-human` label path was not due, so not yet seen live). #46 keeps nested worktrees (`.worktrees/`, `.claude/`) out of the gate. `docs/documentation/` matches agentfiles main (e94164f), where `execute-plan` opens chunk PRs through `spiral-review pr --create`.
 
 ## Prove it
 
@@ -18,12 +18,11 @@ None.
 ## Next action
 
 1. Use spiral-review on this repo's branches (below).
-2. In agentfiles: `execute-plan` runs `spiral-review pr --create` per chunk instead of `gh pr create`; `development_process.md` gains the exception that a plan change only checking chunk boxes is execution (decision log, 2026-11-28).
-3. Draft and grill PRD-002 docs review (prompt below), merge it, then plan and execute the MVP **Docs review**. Independent of plan 003.
-4. Then the remaining MVP items: user-level config (needs the repo-level config decision), `init`.
-5. MVP **GitHub Action**: first settle the subscription terms, write the ADR superseding ADR-001 D5, then PRD-004.
-6. After the MVP, each from its PRD ([roadmap, PRDs](ROADMAP.md#prds)), written only when its feature is next: PR watch (PRD-005), review quality (PRD-006), gauntlet (PRD-007), budget ledger (PRD-003). Also the fast-path check; review [ADR-004](adr/ADR-004_escalator-protocol.md) (escalator protocol v1, Proposed) against a concrete escalator (e.g. Jev); accept it (status Accepted, decision log row linking it, `Made By` owner) or revise; then build Escalators.
-7. Then the merge policy (PRD-008) once its triggers hold.
+2. Draft and grill PRD-002 docs review (prompt below), merge it, then plan and execute the MVP **Docs review**. Independent of plan 003.
+3. Then the remaining MVP items: user-level config (needs the repo-level config decision), `init`.
+4. MVP **GitHub Action**: first settle the subscription terms, write the ADR superseding ADR-001 D5, then PRD-004.
+5. After the MVP, each from its PRD ([roadmap, PRDs](ROADMAP.md#prds)), written only when its feature is next: PR watch (PRD-005), review quality (PRD-006), gauntlet (PRD-007), budget ledger (PRD-003). Also the fast-path check; review [ADR-004](adr/ADR-004_escalator-protocol.md) (escalator protocol v1, Proposed) against a concrete escalator (e.g. Jev); accept it (status Accepted, decision log row linking it, `Made By` owner) or revise; then build Escalators.
+6. Then the merge policy (PRD-008) once its triggers hold.
 
 ### Using spiral-review here
 
