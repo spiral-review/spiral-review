@@ -18,11 +18,12 @@ Documents drive the work: a roadmap, ADR, PRD or plan decides what the coding ag
 
 - Code comments — they are in code files, so the code reviewer's.
 - Docs checks on formats other than Markdown — `.rst` and `.adoc` get the LLM review only; no repo here uses them.
-- Several docs lenses in parallel, or a consolidator — the gauntlet (PRD-007); the MVP runs one reviewer per part.
+- Several reviewers in parallel and a consolidator — PRD-007, for docs as for code: each loop's docs lens becomes its own reviewer and a consolidator merges and verifies their findings. Until then one docs reviewer runs per review.
 - Custom or overridden docs lenses — PRD-007.
 - Checking a plan chunk against the code that ships it — `review-chunk` (agentfiles) does it.
 - The reviewer evals harness and metrics — PRD-006; this PRD supplies its docs cases.
 - External links — network-dependent and flaky.
+- Docs checks a repo plugs in for its own formats (commands or library functions) — later, by extending the escalator mechanism ([PRD-001](001_review-classification.md), [ADR-004](../adr/ADR-004_escalator-protocol.md)) so a result can carry findings; settled when ADR-004 is accepted. Plugged-in checks only add findings, which still go through ADR-003 D2–D3. Other formats get LLM review through custom lens prompts (PRD-007).
 - Editing docs — spiral-review reports, the coding agent fixes.
 
 ## References
@@ -77,7 +78,7 @@ Docs checks, on the changed docs files at head, each finding with the quoted lin
 
 Docs reviewer:
 
-- **R12**: At standard tier and above, one docs reviewer run per review gets the docs part of the diff, with the lenses of the loops among its files, and reads as context the docs a change answers to: ADRs, the decision log, the PRD a plan implements, `AGENTS.md`.
+- **R12**: At standard tier and above, one docs reviewer run per review gets the docs part of the diff, with the lenses of the loops among its files, and reads as context the docs a change answers to: ADRs, the decision log, the PRD a plan implements, `AGENTS.md`. Each loop's lens is a separate part of the prompt, so PRD-007 can run each as its own reviewer.
   - Strategy (ADRs, `ROADMAP.md`, `STRATEGY.md`): contradiction with accepted ADRs, decision log rows or the strategy; a superseding ADR that doesn't name what it replaces; a roadmap item resting on an undecided question without saying so.
   - Feature (PRDs, plans, `docs/design/**`, decision log edits): contradiction with ADRs, decisions or the parent PRD; untestable requirements or criteria; missing error paths and edge cases; a PRD requirement no plan chunk covers; an `Accept:` that can't fail before its chunk; chunks with no dependency path touching the same files; decisions at the wrong level.
   - Execution (other docs: `README.md`, `AGENTS.md`, `docs/HANDOVER.md`, `docs/documentation/`): statements the code contradicts (commands, flags, paths, the gate); a handover "Prove it" that can't pass.
@@ -87,11 +88,16 @@ Docs reviewer:
 Routing and output:
 
 - **R15**: On a mixed diff the code and docs reviewers are separate runs, with one verdict, one digest and one round count; a round blocks when either part blocks. Docs reviewer runs count toward the token caps.
-- **R16**: Docs over `max_diff_bytes` go by loop priority (strategy, feature, execution), the rest listed; the digest and statuses show "docs: reviewed n/m files" instead of "docs: not reviewed"; partial docs coverage sets `needsHuman`. Docs check findings show like reviewer findings, marked as from a docs check.
+- **R16**: Docs over `max_diff_bytes` go by loop priority (strategy, feature, execution), the rest listed; the digest and statuses show "docs: reviewed n/m files" instead of "docs: not reviewed"; partial docs coverage sets `needsHuman`. Docs check findings show like reviewer findings, marked with the name of the docs check.
 
 Evals:
 
 - **R17**: Docs eval cases exist for PRD-006: confirmed problems from this repo's history (amendments and replaced decisions showing what a merged doc got wrong, e.g. PRD-001's 2026-11-28 amendment), seeded defects of each docs category, and clean docs diffs. Until PRD-006 lands they run as opt-in live tests (`SPIRAL_LIVE=1`); every docs lens or model change is scored on them before it is kept.
+
+Formats:
+
+- **R18**: Docs checks target the formats of the common documentation (plan and PRD templates, update policies, `AGENTS.md` Domain words). Each has a stable name, and `.spiral-review.toml` can switch any of them off by name; that file is a sensitive path, so the PR switching one off is high-risk.
+- **R19**: Every docs check, built in or plugged in later, implements one interface: a stable name; as input the changed docs files with their base and head text, the repo's file list and `AGENTS.md`; as output findings. A plugged-in check is one more implementation of it.
 
 ## Invariants
 
@@ -109,6 +115,7 @@ Evals:
 - A plan unchecking a box: not box-only, so a merged doc edit (R2, R5).
 - A repo without `AGENTS.md` Domain words, without the docs layout, or with PRDs in the old template (no IDs): those checks find nothing.
 - Merged plans older than their template's current sections: R7's section check applies only to added plans.
+- A repo keeping living plans in `docs/plans/`, or another plan format there: R5 and R7 report on its edits until it switches them off (R18).
 - The docs reviewer quoting another doc: not cited, so not blocking (ADR-003 D2).
 
 ## Acceptance Criteria
@@ -132,10 +139,11 @@ Evals:
 - **AC17** (R14, R17): Given the seeded docs eval cases, when reviewed live by the configured model, then every seeded blocking defect gets a blocking finding of its category, and no clean case gets a blocking finding.
 - **AC18** (INV3): Given the same diff twice, when docs checks run, then they give the same findings, offline.
 - **AC19** (R16): Owner check: on this repo, the first docs PR after Docs review ships, opened with `spiral-review pr --create`, shows docs coverage in the digest.
+- **AC20** (R18): Given `.spiral-review.toml` switching off the immutable-doc check at base, when a merged plan is edited, then no `immutable-doc` finding; given the switch added in the same diff, then the tier is high-risk.
+- **AC21** (R16, R19): Given a docs check finding, when reviewed, then the digest names the check that reported it.
 
 ## Open Questions
 
-- **OQ1**: The Non-Goals are my proposal (you said "you decide"). — Recommended: as written; changes: Non-Goals and what the plan builds.
 - **OQ2**: AC17's Done bar (every seeded defect found, no blocking finding on clean cases) is strict for one LLM run; with a merged plan now dispatching `execute-plan`, a missed problem runs unattended. — Recommended: keep it, with a small set (one case per docs category, three clean); the alternative is a recall threshold you set; changes: AC17, R17.
 - **OQ3**: Docs categories and the docs meaning of `quote` and failure scenario extend ADR-003 D1 and D3 without changing them (the enum stays fixed, fields and blocking rule are the same). — Recommended: a decision log row extending ADR-003, as the 2026-11-03 row extended D6; no new ADR; changes: nothing here, one row at merge.
 - **OQ4**: Which docs checks block. — Recommended: R5–R9 block (deterministic, cheap to fix, dismissible); R10 never does, since words like "issue", "comment" and "check" are common English; alternatively drop R10 until `stats` shows it pays; changes: R10, AC12.
