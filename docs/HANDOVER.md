@@ -1,10 +1,10 @@
 # Handover
 
-Updated: 2026-12-13, owner: finish the roadmap, sequenced with agentfiles
+Updated: 2026-12-13, common documentation synced (owner attention, transitions, PRD template)
 
 ## Where we are
 
-Scaffold, OpenCode reviewer adapter, findings core and configuration are done, and plan 003 (MVP local path) is done: gates, change classifier, `review` (standard tier, result reuse, token caps), `dismiss`, `pr` and `pr --create` with digest, `needs-human` label and both statuses (PRs #26–#45, plus #31 fixing racy reviewer tests). This repo reviews itself through `.spiral-review.toml` (gates `pnpm check`); the C19 owner check passed live with `opencode-go/deepseek-v4-pro` (a planted bug refused, then PR, digest and statuses posted; the `needs-human` label path was not due, so not yet seen live). #46 keeps nested worktrees (`.worktrees/`, `.claude/`) out of the gate. `docs/documentation/` matches agentfiles main (e94164f), where `execute-plan` opens chunk PRs through `spiral-review pr --create`.
+Scaffold, OpenCode reviewer adapter, findings core and configuration are done, and plan 003 (MVP local path) is done: gates, change classifier, `review` (standard tier, result reuse, token caps), `dismiss`, `pr` and `pr --create` with digest, `needs-human` label and both statuses (PRs #26–#45, plus #31 fixing racy reviewer tests). This repo reviews itself through `.spiral-review.toml` (gates `pnpm check`); the C19 owner check passed live with `opencode-go/deepseek-v4-pro` (a planted bug refused, then PR, digest and statuses posted; the `needs-human` label path was not due, so not yet seen live). #46 keeps nested worktrees (`.worktrees/`, `.claude/`) out of the gate. `docs/documentation/` matches agentfiles main (2d546e4): only the owner removes `needs-human`, a merged plan dispatches `execute-plan`, and PRDs carry requirement IDs.
 
 ## Prove it
 
@@ -53,11 +53,14 @@ In a fresh session:
 ## Open questions
 
 - **Agent decisions to confirm** (decision log, `agent (questionable)` rows of plan 003): notably `pr --create` exits 1 when it opens the PR at the round cap; every blocking `pr --create` run counts as a round, a reused one included; saved gate failures are reused on an unchanged diff; secret files and test-runner config are sensitive paths; this repo's gates are `pnpm check` only.
+- **Subscription terms** (roadmap): whether OpenCode Go and ChatGPT plans allow automated use in CI. Blocks the MVP GitHub Action.
+- **Repo-level config** (roadmap): if decided as leaning, the `[review]` table moves to user-level config. Don't build new code on `review.model` in `.spiral-review.toml`; the classifier is unaffected.
+- See [roadmap open questions](ROADMAP.md#open-questions).
+
+## Known issues
+
 - Deferred (flaky-test fix review F1): OpenCode reviewer `close()` before `connect` is a no-op, so a review in startup can start a server after `close()` returned; pre-existing, `close()` contract undocumented.
 - Deferred (C07 review F1): a branch name over 255 bytes URL-encoded makes state writes fail (ENAMETOOLONG, verdict `error`); hash or truncate long names.
 - Deferred (C10 review F3): `findPr` matches the head branch name only, so a fork PR with the same name can match; C17's head-SHA check limits the harm.
 - Deferred (C14 review F4, F2): in the digest a finding text ending in a bare URL swallows the hard-break `\` into the link; full GitHub issue URLs still create cross-references (the escaping row says backlinks are stopped). Cosmetic.
 - Deferred (C17 review F1): a rate-limit 403 on editing the digest falls back to posting a new comment, which can duplicate the digest; treat rate-limit 403s as failures or filter by author.
-- **Subscription terms** (roadmap): whether OpenCode Go and ChatGPT plans allow automated use in CI. Blocks the MVP GitHub Action.
-- **Repo-level config** (roadmap): if decided as leaning, the `[review]` table moves to user-level config. Don't build new code on `review.model` in `.spiral-review.toml`; the classifier is unaffected.
-- See [roadmap open questions](ROADMAP.md#open-questions).

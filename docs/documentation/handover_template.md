@@ -26,3 +26,7 @@ Expect: [what a passing run prints]
 ## Open questions
 
 - [Question only the owner can answer]
+
+## Known issues
+
+- [Limitation, untested path or deferred finding the owner needn't answer]

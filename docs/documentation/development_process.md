@@ -40,7 +40,29 @@ The PR says it took the fast path and states what changes and why, in place of a
 4. **Watch:** that same session opens the PR, watches it and fixes red checks, findings and comments with new pushes; in execution the orchestrator watches and its implementer fixes.
 5. **Merge:** once the PR is green. The owner approves every strategy PR and every PRD, and a plan or execution PR only when it is `needs-human`; any other merges without the owner, by its session (the orchestrator, when `execute-plan` runs with `merge`) or by spiral-review's merge policy.
 
-spiral-review decides the depth of every review (the PR's loop, risk tier, lenses, round cap) and whether a PR is `needs-human`: high-risk by its risk classifier, with unresolved findings, or changing an earlier loop's merged documents (below). A PR spiral-review hasn't classified is the owner's to merge or to delegate.
+spiral-review decides the depth of every review (the PR's loop, risk tier, lenses, round cap). spiral-review and the skills add `needs-human`; only the owner removes it, or the PR merges or closes ([Owner attention](#owner-attention)). spiral-review adds it to a PR that is high-risk by its risk classifier, has unresolved findings, or changes an earlier loop's merged documents (below). A PR spiral-review hasn't classified is the owner's to merge or to delegate.
+
+## Owner attention
+
+The owner's inbox is `is:open label:needs-human`: every PR whose next move is the owner's has the label and a comment saying what to do, linking where (the question, the open questions, the findings).
+
+- **Who adds it:** spiral-review (above), and every session that leaves a PR to the owner: a watch that ends on an owner question, on a change beyond the PR's scope, or red after its last round (not on idle); a plan or PRD PR with open questions; every strategy PR and PRD.
+- **Who removes it:** only the owner, or the PR merges or closes. A resumed session leaves it.
+- **How:** label and comment go together. The comment's first line is `<!-- agentfiles:needs-human -->`, except `watch-pr`'s end comment, which is the owner-attention comment and keeps its end marker as first line; it is skipped when the PR's newest comment with that marker by the same account is for the same stop. In an owned repo the label is added with `gh api -X POST repos/{owner}/{repo}/issues/<n>/labels -f 'labels[]=needs-human'`, which creates a missing label; a foreign repo gets only the comment and the session report.
+- **A stop without a PR:** a handover-only PR, labelled and commented as above: branch `docs/handover-<slug>` from fresh `origin/main`, the slug naming the stop (e.g. `plan-005-c02`), title `docs: handover after <stop>`; an open PR on that branch gets a new commit, not a second PR. Its handover's Open questions hold only owner questions. The owner answers on it and merges it; the next session starts by [Transitions](#transitions). Without a remote: a commit on its own branch. A foreign repo: the session report only.
+
+## Transitions
+
+Each event starts the next session. `agentfiles dispatch` (the dispatcher) starts those marked dispatched; the owner starts the others, and the session for an event without a row (e.g. a handover-only PR outside a plan's chunks).
+
+| Event                                                                                                                     | Next session                                                              | Dispatched |
+| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------- |
+| Roadmap merged                                                                                                            | `write-prd` when product behaviour changes, else `write-plan`             | no         |
+| PRD merged                                                                                                                | `write-plan`                                                              | no         |
+| Plan merged                                                                                                               | `execute-plan <plan path>`                                                | yes        |
+| Chunk PR merged, the plan has an unchecked chunk                                                                          | `execute-plan <plan path>`                                                | yes        |
+| Handover-only PR of a plan's chunk merged                                                                                 | `execute-plan <plan path>`                                                | yes        |
+| Owner answer: an owner comment after a watch end other than `merged` or `closed`, or an `execute-plan` `needs-human` stop | on a chunk PR `execute-plan <plan path>`, else `watch-pr <n> until green` | yes        |
 
 ## Feedback to an earlier loop
 

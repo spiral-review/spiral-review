@@ -2,7 +2,11 @@
 
 ## Philosophy
 
-PRDs define **what** to build and **why**, grounded in user value and business context. They are product documents, not technical specs — leave architecture to implementation plans and ADRs. Focus on the problem, the scope boundaries, the data contract, and testable acceptance criteria.
+PRDs define **what** to build and **why**, grounded in user value and business context. They are product documents, not technical specs — leave architecture to implementation plans and ADRs. Focus on the problem, the scope boundaries, the contract users see, and testable acceptance criteria.
+
+Every statement is a decision the owner made, a fact that can be checked, or an open question. Nothing is invented to fill a section: no persona, metric, threshold or regulation nobody stated. A section with nothing to say is left out.
+
+IDs (`R1`, `INV1`, `AC1`, `OQ1`) are stable: plans, chunks and reviews cite them. An amendment adds new IDs and never renumbers.
 
 ## Naming Convention
 
@@ -10,11 +14,11 @@ PRDs follow the pattern `NNN_short-name.md`, where `NNN` is a zero-padded sequen
 
 ## Sizing Guide
 
-| Change Size | Examples                                  | Sections Needed                   |
-| ----------- | ----------------------------------------- | --------------------------------- |
-| **Small**   | Minor entity, config flag, simple feature | Minimum Viable PRD only           |
-| **Medium**  | Full CRUD entity, new workflow            | Core + relevant optional sections |
-| **Large**   | Multi-entity feature, compliance-heavy    | Full template                     |
+| Change Size | Examples                                            | Sections Needed                   |
+| ----------- | --------------------------------------------------- | --------------------------------- |
+| **Small**   | A flag, a message, one option of a command          | Minimum Viable PRD only           |
+| **Medium**  | A new entity, command or workflow                   | Core + relevant optional sections |
+| **Large**   | Several users or surfaces, compliance-heavy feature | Full template                     |
 
 ### Minimum Viable PRD (Small Features)
 
@@ -23,7 +27,6 @@ PRDs follow the pattern `NNN_short-name.md`, where `NNN` is a zero-padded sequen
 
 **Status**: Draft | Approved
 **Date**: YYYY-MM-DD
-**Author**: Product Lead
 
 ## Problem
 
@@ -31,19 +34,19 @@ PRDs follow the pattern `NNN_short-name.md`, where `NNN` is a zero-padded sequen
 
 ## Goals
 
-- [Goal 1]
+- [Goal 1] — [how we see it is met once shipped]
 
 ## Non-Goals
 
 - [Excluded item]
 
-## Data Model
-
-[Fields table or brief description]
-
 ## Acceptance Criteria
 
 - **AC1**: Given [context], when [action], then [outcome]
+
+## Open Questions
+
+None.
 ```
 
 ---
@@ -57,17 +60,16 @@ Sections marked **[Required]** must always be included. Sections marked **[If Ap
 
 **Status**: Draft | Approved
 **Date**: YYYY-MM-DD
-**Author**: Product Lead
 
 ## Problem [Required]
 
 [What user problem are we solving? Why now? 2-4 sentences grounding the feature
-in user value. Mention the user persona if helpful — e.g., "As an Italian SMB owner
-issuing electronic invoices..."]
+in user value: who has the problem and what it costs them today.]
 
 ## Goals [Required]
 
-1. [Business/user outcome, not implementation detail]
+1. [Business/user outcome, not implementation detail] — [how we see it is met
+   once shipped: a check or measure, with a threshold only if the owner set one]
 2. [Keep to 3-5 goals max]
 
 ## Non-Goals [Required]
@@ -83,10 +85,24 @@ issuing electronic invoices..."]
 ## Domain Concepts [If Applicable]
 
 [Explain domain-specific terms, types, or rules the reader needs to understand the
-data model and validation. E.g., customer types, VAT nature codes, document statuses.
-Use tables for enums/lookup values.]
+requirements. Use tables for enums/lookup values.]
 
-## Data Model [Required]
+## Requirements [Required]
+
+- **R1**: [Actor] can [capability] [under conditions]
+- **R2**: ...
+
+[One testable capability each, no implementation.]
+
+## Invariants [If Applicable]
+
+- **INV1**: [What always holds, pass or fail, e.g. "a failed run leaves the user's
+  files unchanged"]
+
+[Only rules this feature must keep, each checkable; no generic performance, security
+or quality list.]
+
+## Data Model [If Applicable]
 
 | Field | Type | Required | Notes |
 | ----- | ---- | -------- | ----- |
@@ -96,7 +112,7 @@ Use tables for enums/lookup values.]
 [Include all fields referenced in validation rules and acceptance criteria.
 Cross-check: every field mentioned in business logic must appear here.]
 
-## Validation Rules [Required]
+## Validation Rules [If Applicable]
 
 | Rule                  | Error Code            |
 | --------------------- | --------------------- |
@@ -104,10 +120,10 @@ Cross-check: every field mentioned in business logic must appear here.]
 
 [Use consistent error code format: `ENTITY_FIELD_REASON` (e.g., `CUSTOMER_NAME_REQUIRED`).]
 
-## API Endpoints [Required]
+## Interface [If Applicable]
 
-[Define REST resources, methods, request/response shapes, query parameters.
-Include at least one request body example for create/update endpoints.]
+[What users or other systems call: endpoints, commands, flags, files, events. Give
+inputs, outputs and errors, and at least one example per create or update call.]
 
 `/api/app/v1/[resource]`
 
@@ -131,18 +147,24 @@ after Y is already finalized?"]
 
 ## Acceptance Criteria [Required]
 
-Use Given/When/Then format consistently:
+Use Given/When/Then format consistently, naming the requirements each one proves:
 
-- **AC1**: Given [context], when [action], then [expected outcome]
-- **AC2**: Given [context], when [action], then [expected outcome]
+- **AC1** (R1): Given [context], when [action], then [expected outcome]
+- **AC2** (R1, INV1): Given [context], when [action], then [expected outcome]
 
-[Cover: happy path, validation failures, edge cases, tenant isolation, soft delete behavior.]
+[Cover: every requirement and invariant, the happy path, failures, edge cases.]
 
 ## UI Notes [If Applicable]
 
 [Brief notes on expected UI behavior, or a pointer to the UX design doc in
 `docs/design/`. E.g., "Standard CRUD list+detail, no special UX needed" or
 "See docs/design/NNN_feature.md for flows."]
+
+## Open Questions [Required]
+
+- **OQ1**: [Question] — Recommended: [answer]; changes: [what in this PRD]
+
+[Choices left to the owner. "None." before the PRD merges.]
 ```
 
 ---
