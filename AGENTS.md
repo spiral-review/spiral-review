@@ -18,6 +18,7 @@ Documentation guidelines: `/docs/documentation/README.md`
 - tier: trivial / standard / high-risk. Avoid: level, priority.
 - gauntlet: the high-risk review (lenses plus consolidator). Avoid: deep review.
 - gates: lint, types and tests spiral-review runs in the reviewed repo before any LLM review. Not this repo's gate. Avoid: checks.
+- docs check: a deterministic rule over docs files that yields findings, before any LLM review. Avoid: docs lint, docs gate.
 - round: one blocking review and the coding agent's response; capped per branch. Avoid: iteration.
 - digest: the single spiral-review PR comment. Avoid: summary, report.
 - integration: the per-coding-agent hooks or plugin calling the core. Avoid: plugin (that is the packaging).
