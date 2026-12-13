@@ -1,6 +1,6 @@
 # Handover
 
-Updated: 2026-11-30, common documentation synced (box-only plan changes)
+Updated: 2026-12-13, owner: finish the roadmap, sequenced with agentfiles
 
 ## Where we are
 
@@ -17,12 +17,15 @@ None.
 
 ## Next action
 
+Owner, 2026-12-13: finish the whole roadmap, fast, no cuts ([decision log](decisions.md)). Order, set by what agentfiles ROADMAP steps 8 (merge rule) and 9 (fast path), its last, wait for:
+
 1. Use spiral-review on this repo's branches (below).
-2. Draft and grill PRD-002 docs review (prompt below), merge it, then plan and execute the MVP **Docs review**. Independent of plan 003.
-3. Then the remaining MVP items: user-level config (needs the repo-level config decision), `init`.
-4. MVP **GitHub Action**: first settle the subscription terms, write the ADR superseding ADR-001 D5, then PRD-004.
-5. After the MVP, each from its PRD ([roadmap, PRDs](ROADMAP.md#prds)), written only when its feature is next: PR watch (PRD-005), review quality (PRD-006), gauntlet (PRD-007), budget ledger (PRD-003). Also the fast-path check; review [ADR-004](adr/ADR-004_escalator-protocol.md) (escalator protocol v1, Proposed) against a concrete escalator (e.g. Jev); accept it (status Accepted, decision log row linking it, `Made By` owner) or revise; then build Escalators.
-6. Then the merge policy (PRD-008) once its triggers hold.
+2. Draft and grill PRD-002 docs review (prompt below), merge it, then plan and execute the MVP **Docs review**. Unblocks agentfiles step 8.
+3. MVP **GitHub Action**: first settle the subscription terms, write the ADR superseding ADR-001 D5, then PRD-004. Unblocks agentfiles step 8.
+4. **Fast-path check**. Unblocks agentfiles step 9.
+5. **Merge policy** (PRD-008): move it from Later into the roadmap, as agentfiles decided on 2026-12-11; the owner decides whether its triggers (reviewer metrics, classifier proven) still gate it. Unblocks agentfiles step 8.
+6. The remaining MVP items: user-level config (needs the repo-level config decision), `init`.
+7. Then each from its PRD ([roadmap, PRDs](ROADMAP.md#prds)), written only when its feature is next: PR watch (PRD-005), review quality (PRD-006), gauntlet (PRD-007), budget ledger (PRD-003). Review [ADR-004](adr/ADR-004_escalator-protocol.md) (escalator protocol v1, Proposed) against a concrete escalator (e.g. Jev); accept it (status Accepted, decision log row linking it, `Made By` owner) or revise; then build Escalators.
 
 ### Using spiral-review here
 
