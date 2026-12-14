@@ -26,20 +26,22 @@ Implement [PRD-002](../prd/002_docs-review.md) so `review`, `pr` and `pr --creat
 
 ## Technical Approach
 
-Use the committed merge-base and head snapshots. Reuse classification's per-file loop and box-only/agent-row rules instead of reclassifying in the reviewer. Determine ADR/PRD/plan format from default paths; check both sides of renames for merged-doc rules. Leave the existing new-plan approval fallback in place until the docs review runs through the shared core.
+Use the committed merge-base and head snapshots. Reuse classification's per-file loop and box-only/agent-row rules instead of reclassifying in the reviewer. Determine ADR/PRD/plan format from default paths; check both sides of renames for merged-doc rules even when a cross-kind rename routes to code review.
 
-Run gates first, then enabled docs checks at every tier. Give checks one interface with a stable name, before/after docs, the tracked head file list, `AGENTS.md` and access to committed text for links. Use a Markdown parser with source positions and GitHub-compatible heading anchors; reuse its parsed sections and tables for plans and PRDs. Resolve local links relative to the source file within the repo; check added link lines and head links into both paths of changed, deleted and renamed targets. Ignore code and external links. Use base evidence for removed text and head evidence for unchanged backlinks broken by the diff. Build trusted check provenance in core, never from model output.
+Run gates first, then enabled docs checks at every tier, regardless of model `skip` globs. Give checks one interface with a stable name, before/after docs, the tracked head file list, `AGENTS.md` and access to committed text for links. Use a Markdown parser with source positions and GitHub-compatible heading anchors; reuse its parsed sections and tables for plans and PRDs. Resolve local links within the repo; check added link lines and head links into both paths of changed, deleted and renamed targets. Ignore code spans, code blocks and external links. Use base evidence for removed text and head evidence for backlinks; unchanged links already broken at base are pre-existing and never block. Build trusted check provenance in core.
 
-Select whole-file docs patches independently of the code byte allowance. Prioritize strategy, feature, then execution when over budget; report omitted paths. Box-only changes and appended agent rows are checked but never included in the docs model patch. Supply the included loops' lenses, committed docs context (ADRs, decision log, parent PRD and `AGENTS.md`) and repo reviewer instructions. Use the existing adapter and `review.model`; context can inform findings, but model findings must cite their own side of the diff. Keep the existing classification of cross-kind renames.
+For immutability, ignore formatting-only whitespace changes such as table alignment. Whitespace that changes the rendered Markdown counts as an edit. Require appends to leave the existing content intact.
+
+Select whole-file docs patches independently of the code byte allowance. Prioritize strategy, feature, then execution when over budget; report omitted paths. Box-only changes and appended agent rows are checked but never included in the docs model patch. Supply the included loops' lenses, committed docs context (ADRs, decision log, parent PRD and `AGENTS.md`) and repo reviewer instructions. Use the existing adapter and `review.model`. The docs reviewer may read committed source as context to verify commands and flags; run it against the captured head, including in dirty checkouts. Send only docs patches and require docs model findings to cite those patches. Keep the existing classification of cross-kind renames.
 
 ### Key Decisions
 
-| Decision         | Choice and rationale                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Owner approval   | PRD-002 R1–R4 and INV2: strategy, PRDs and edits to merged docs keep their rules; new plans use Open Questions, listed sensitive paths, dismissals and existing review causes. Reuse the sensitive path predicate, including configured globs and the instructions file. Only the owner removes the label.                                                                                                                                          |
-| Docs evidence    | PRD-002 R5–R9 and R13: check severity and failure scenarios are fixed; use ADR-003 IDs, citation, deduplication and blocking for model findings. A model finding's consequence is what goes wrong when someone follows the doc.                                                                                                                                                                                                                     |
-| Shipping verdict | PRD-002 R10, R14–R15 and INV4: a blocking check skips the docs model run while code review proceeds. Open blocking findings win over an error on the other part; after dismissal, any remaining error wins over clear. A part that fails or hits a cap is not reviewed; partial coverage sets `needsHuman`.                                                                                                                                         |
-| Review and reuse | Share the per-review and per-branch token allowance (see Open questions for ordering). Record each attempt once, including billed failures. Retain independently reusable results on retry, never reuse a failed run as coverage. Key docs results by effective checks, lenses and committed docs inputs as well as diff/config so same-diff rebases cannot reuse stale backlink findings. Reapply dismissals and decisions after loading evidence. |
+| Decision         | Choice and rationale                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Owner approval   | PRD-002 R1–R4 and INV2: new plans use Open Questions, listed sensitive paths, dismissals and existing review causes. Reuse the sensitive path predicate, including configured globs and the instructions file. Retain the existing fallback until coverage for all three commands and the live eval pass; still require owner attention if a new plan lacks model coverage. Only the owner removes the label.                                                                                                                                                                                                |
+| Docs evidence    | Check severity and failure scenarios are fixed. Core may cite exact committed lines under eight characters or Git-confirmed deletions of empty files for built-in checks. Use ADR-003 IDs, deduplication and blocking criteria; model findings keep ADR-003's citation rule. A docs finding's consequence is what goes wrong when someone follows the doc.                                                                                                                                                                                                                                                   |
+| Shipping verdict | A blocking check skips the docs model run while code review proceeds. Open blocking findings win over either part's error; after dismissal, any remaining error wins over clear. Failed, capped or check-blocked parts show as not reviewed with a reason; partial coverage sets `needsHuman`. Reserve `docs: checked` for cases exempt from model review.                                                                                                                                                                                                                                                   |
+| Budget and reuse | Run code first, then docs with the remaining per-review and per-branch allowance. Charge reported usage once, including billed failures, and never recharge cached work. A retry gets a fresh per-review allowance; prior spend still counts toward the branch cap. Cache gates, checks and successful model results independently, including when the aggregate fails. Key check reuse on committed inputs including unchanged backlinks; key docs model reuse on committed context and source it can read as well as its patch, lens and config. Reapply dismissals before routing and before the verdict. |
 
 ### Risks & Trade-offs
 
@@ -68,28 +70,29 @@ Each new test suite below is named in its chunk's `Accept:`. Every chunk also up
 
 ### Files to Modify
 
-| File path                                                                                                                                  | Why                                                                 | Chunk    |
-| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------- | -------- |
-| `package.json`, `pnpm-lock.yaml`                                                                                                           | Markdown parser and heading anchor support                          | C01      |
-| `src/core/findings.ts`, `src/core/findings.test.ts`                                                                                        | Docs categories and docs check provenance/evidence                  | C02      |
-| `src/core/config.ts`, `src/core/config.test.ts`                                                                                            | Named check switch                                                  | C02      |
-| `src/core/docs/checks.ts`                                                                                                                  | Register plan, PRD and link checks                                  | C03, C04 |
-| `src/core/git.ts`, `src/core/git.test.ts`                                                                                                  | Tracked path inventory and batched committed text reads             | C04      |
-| `src/core/loops.ts`, `src/core/loops.test.ts`                                                                                              | Reuse per-file loop facts; expose agent-row-only exemption          | C05      |
-| `src/core/classify.ts`, `src/core/classify.test.ts`                                                                                        | Activate risk-based new-plan approval with docs review              | C06      |
-| `src/core/review.ts`, `src/core/review.test.ts`, `src/core/review-reuse.test.ts`                                                           | Route both parts; combine results and reapply dismissals            | C06      |
-| `src/core/state.ts`, `src/core/state.test.ts`, `src/core/limits.ts`, `src/core/limits.test.ts`                                             | Cache per-part results and share token caps                         | C06      |
-| `src/core/digest.ts`, `src/core/digest.test.ts`                                                                                            | Per-part coverage and named check findings                          | C07      |
-| `src/commands/review.ts`, `src/commands/review.test.ts`, `src/commands/pr.ts`, `src/commands/pr.test.ts`, `src/commands/pr-create.test.ts` | CLI, verdict statuses and PR behavior                               | C07      |
-| `docs/ROADMAP.md`, `docs/HANDOVER.md`                                                                                                      | Check off Docs review and record owner verification and next action | C08      |
+| File path                                                                                                                                  | Why                                                           | Chunk    |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- | -------- |
+| `package.json`, `pnpm-lock.yaml`                                                                                                           | Markdown parser and heading anchor support                    | C01      |
+| `src/core/findings.ts`, `src/core/findings.test.ts`                                                                                        | Docs categories and docs check provenance/evidence            | C02      |
+| `src/core/config.ts`, `src/core/config.test.ts`                                                                                            | Named check switch                                            | C02      |
+| `src/core/docs/checks.ts`                                                                                                                  | Register plan, PRD and link checks                            | C03, C04 |
+| `src/core/git.ts`, `src/core/git.test.ts`                                                                                                  | Tracked path inventory and batched committed text reads       | C04      |
+| `src/core/loops.ts`, `src/core/loops.test.ts`                                                                                              | Reuse per-file loop facts; expose agent-row-only exemption    | C05      |
+| `src/core/classify.ts`, `src/core/classify.test.ts`                                                                                        | Activate risk-based new-plan approval with docs review        | C06      |
+| `src/core/review.ts`, `src/core/review.test.ts`, `src/core/review-reuse.test.ts`                                                           | Route both parts; combine results and reapply dismissals      | C06      |
+| `src/core/state.ts`, `src/core/state.test.ts`, `src/core/limits.ts`, `src/core/limits.test.ts`                                             | Cache per-part results and share token caps                   | C06      |
+| `src/core/digest.ts`, `src/core/digest.test.ts`                                                                                            | Per-part coverage and named check findings                    | C07      |
+| `src/commands/review.ts`, `src/commands/review.test.ts`, `src/commands/pr.ts`, `src/commands/pr.test.ts`, `src/commands/pr-create.test.ts` | CLI, verdict statuses and PR behavior                         | C07      |
+| `src/adapters/opencode/reviewer.ts`, `src/adapters/opencode/reviewer.test.ts`                                                              | Use a neutral reviewer prompt                                 | C05      |
+| `docs/ROADMAP.md`, `docs/HANDOVER.md`                                                                                                      | Check off Docs review and record the post-release owner check | C08      |
 
 ### Configuration Changes
 
-Proposed: `[docs] disable_checks` is a list of built-in names, empty by default: `immutable-doc`, `plan-format`, `prd-format`, `relative-links`. Reject unknown names like other unknown config. Read this switch from committed base `.spiral-review.toml`; a branch cannot disable its own checks and a config edit remains high-risk (R17, AC19). Other settings keep their current loading behavior.
+`[docs] disable_checks` is a list of built-in names, empty by default: `immutable-doc`, `plan-format`, `prd-format`, `relative-links`. Reject unknown names. Read the effective list from `.spiral-review.toml` at the captured merge base; a branch cannot disable its own checks and a config edit remains high-risk (R17, AC19). Other settings keep their current loading behavior.
 
 ## Testing Strategy
 
-Use temporary Git repos and fake reviewers/`gh` offline. Include short and removed evidence, renames, old templates, links added or broken by a target edit, excluded code spans and valid duplicate-heading anchors. Cover both directions of mixed blocking/error, dismissals on reuse, a cap between calls, partial/no coverage, and a passing update to an already labelled PR. Run opt-in evals against the configured model through the docs lens; score model cases separately from deterministic checks so a skipped model run cannot count as a model success.
+Use temporary Git repos and fake reviewers/`gh` offline. Include short and removed evidence, renames, old templates, newly broken and already-broken links, excluded code spans and valid duplicate-heading anchors. Cover both directions of mixed blocking/error, dismissals on reuse, exact budget exhaustion including after a billed failure, partial/no coverage, dirty-checkout reviewer context, and a passing update to an already labelled PR. Run the opt-in evals directly through the docs reviewer on the configured model; the model must catch all six seeded categories, including those normally intercepted by a docs check.
 
 ## Acceptance Criteria
 
@@ -98,9 +101,7 @@ Use temporary Git repos and fake reviewers/`gh` offline. Include short and remov
 
 ## Open questions
 
-1. **Check switch:** use `[docs] disable_checks` with the names above? Recommended: yes. This keeps the repo's format settings out of personal model settings and makes typos visible. The answer fixes C02's public config contract.
-2. **Evidence for empty or very short files:** may a built-in docs check cite a Git-confirmed deletion by path when there's no text, or an exact source line under eight characters? Recommended: yes, for deterministic evidence only, with the usual failure scenario and severity rules. Otherwise some R5 violations cannot block under ADR-003 D2. Record the exception before C02; model findings keep the existing citation rule.
-3. **Mixed review under a tight token cap:** which part gets first use of the shared budget? Recommended: run code first to preserve its current allowance, then give docs the remainder. Docs checks still run first. This fixes ordering and the between-runs cap case in C06.
+None.
 
 ## Execution
 
@@ -111,7 +112,7 @@ Gate: `pnpm check && pnpm build`
       Proves: headings, explicit IDs, duplicate GitHub anchors, tables, reference and inline links/images and excluded code spans/blocks.
 - [ ] C02 — The named immutable-doc check reports disallowed edits from committed evidence.
       Accept: `pnpm vitest run src/core/docs/checks.test.ts`
-      Proves: AC6, AC19 and the shared evidence/registry contract for AC17/AC20; allowed box checks and append-only text, ADR status only, deletions, and disabled-at-base versus disabled-at-head.
+      Proves: AC6, AC19 and the shared evidence/registry contract for AC17/AC20; allowed box checks and append-only text, table realignment versus prose indented into a code block, ADR status only, deletions, and disabled-at-base versus disabled-at-head.
       Depends: C01
 - [ ] C03 — Plan and PRD docs checks enforce the common formats, and plan risk inputs are available to classification.
       Accept: `pnpm vitest run src/core/docs/structure.test.ts`
@@ -125,16 +126,17 @@ Gate: `pnpm check && pnpm build`
       Accept: `pnpm vitest run src/core/docs/selection.test.ts`
       Proves: AC12's input and lenses, R12 exemptions, and R15 priority, byte limits and omitted paths.
       Depends: C01
-- [ ] C06 — The core returns one verdict with separate code and docs results and derives owner approval from actual coverage.
+- [ ] C06 — The core returns one verdict with separate code and docs results.
       Accept: `pnpm vitest run src/core/review-docs.test.ts`
-      Proves: AC1–AC5, AC9's routing, AC12–AC15's core behavior and AC17; both mixed failure directions, retry/reuse, a dismissal making the docs run due, and one shared token budget.
+      Proves: AC1–AC5 with the fallback lifted in tests, AC9's routing, AC12–AC15's core behavior and AC17; both mixed failure directions, retry/reuse, a dismissal making the docs run due, and one shared token budget. Keep the production fallback through C07.
       Depends: C04, C05
 - [ ] C07 — Review and PR commands publish per-part coverage and docs findings using one round and digest.
       Accept: `pnpm vitest run src/commands/pr-docs.test.ts`
-      Proves: AC13–AC15 and AC20 through the commands; one blocking round for a mixed diff, no PR below cap, status on reviewed head, and no removal of `needs-human`.
+      Proves: AC13–AC15 and AC20 through the commands; one blocking round for a mixed diff; current round-cap and exit behavior; publish evidence only for the reviewed head, including when creating a PR; never remove `needs-human`.
       Depends: C06
-- [ ] C08 — The opt-in docs eval suite measures the configured model on historical, seeded and clean cases.
+- [ ] C08 — The configured model passes the docs eval and the new-plan approval rule goes live.
       Accept: `SPIRAL_LIVE=1 pnpm vitest run src/adapters/opencode/docs-review.live.test.ts`
-      Proves: AC16; fixtures cover historical problems, every docs category and three clean diffs. Record the model and observed results before keeping the lenses.
-      Owner check: AC18, the first docs PR after Docs review ships, opened with `spiral-review pr --create`, shows docs coverage in its digest.
+      Proves: AC16 on historical, seeded and clean fixtures; record the model and results before lifting the fallback. Re-run C06 and C07 acceptance tests with the production rule active.
       Depends: C07
+
+Post-release owner check: AC18, the first docs PR opened with `spiral-review pr --create` shows docs coverage in its digest.

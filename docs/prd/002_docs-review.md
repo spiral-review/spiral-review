@@ -142,3 +142,8 @@ Formats:
 ## Open Questions
 
 None.
+
+## Amendments
+
+- **R5:** Ignore whitespace only when it leaves the rendered Markdown unchanged. Checking execution boxes remains allowed.
+- **INV1:** The split applies to the patches and finding evidence. The docs reviewer may read committed source as context to verify documentation claims (R11).
