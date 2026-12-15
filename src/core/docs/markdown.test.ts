@@ -264,4 +264,111 @@ describe("parseMarkdown", () => {
     ]);
     expect([...doc.anchors]).toEqual([["visible", 13]]);
   });
+
+  it("uses the same slug sequence for HTML and Markdown headings", () => {
+    const doc = parseMarkdown(
+      [
+        "<h2",
+        '  id="custom">',
+        "  GitHub <strong>Profile</strong> Trophy</h2>",
+        "",
+        "## GitHub Profile Trophy",
+        "",
+        "<h2>GitHub Profile Trophy</h2>",
+        "",
+        "#### Other &amp; <em>heading</em>",
+      ].join("\n"),
+    );
+    expect(doc.headings).toEqual([
+      {
+        depth: 2,
+        text: "GitHub Profile Trophy",
+        anchor: "github-profile-trophy",
+        line: 1,
+        endLine: 3,
+      },
+      {
+        depth: 2,
+        text: "GitHub Profile Trophy",
+        anchor: "github-profile-trophy-1",
+        line: 5,
+        endLine: 5,
+      },
+      {
+        depth: 2,
+        text: "GitHub Profile Trophy",
+        anchor: "github-profile-trophy-2",
+        line: 7,
+        endLine: 7,
+      },
+      {
+        depth: 4,
+        text: "Other & heading",
+        anchor: "other--heading",
+        line: 9,
+        endLine: 9,
+      },
+    ]);
+    expect(doc.anchors.get("custom")).toBe(2);
+  });
+
+  it("reads the rendered image destination of each picture source", () => {
+    const doc = parseMarkdown(
+      [
+        "<picture>",
+        "  <source",
+        "    srcset=",
+        '    "./dark.png 1x, ./not-rendered.png 2x">',
+        '  <source srcset="https://example.com/light.png 1x, ./also-hidden.png 2x">',
+        '  <img src="./light.png" srcset="./ignored.png">',
+        "</picture>",
+        "",
+        'Inline <picture><source srcset="./inline.png"><img src="./fallback.png"></picture>.',
+        "",
+        '<source id="orphan" srcset="./orphan.png">',
+      ].join("\r\n"),
+    );
+    expect(doc.links).toEqual([
+      { url: "./dark.png", image: true, line: 3, endLine: 4 },
+      { url: "./light.png", image: true, line: 6, endLine: 6 },
+      { url: "./inline.png", image: true, line: 9, endLine: 9 },
+      { url: "./fallback.png", image: true, line: 9, endLine: 9 },
+    ]);
+    expect(doc.anchors.get("orphan")).toBe(11);
+  });
+
+  it("includes explicit IDs on GitHub-supported video and mark elements", () => {
+    const doc = parseMarkdown(
+      [
+        '<video id="demo" controls src="./demo.mp4">',
+        '  <source id="video-source" srcset="./not-an-image.png">',
+        "</video>",
+        "",
+        '<mark id="highlight">text</mark> <audio id="stripped">sample</audio>',
+      ].join("\n"),
+    );
+    expect([...doc.anchors]).toEqual([
+      ["demo", 1],
+      ["video-source", 2],
+      ["highlight", 5],
+    ]);
+    expect(doc.links).toEqual([]);
+  });
+
+  it("excludes external URLs after decoding whitespace without rewriting local paths", () => {
+    const doc = parseMarkdown(
+      [
+        "[external](&#32;https://example.com) ![external](&#9;//example.com/img.png)",
+        "[remote] [local](&#32;./here.md) [with space](./a&#32;b.md) [tabbed](ht&#9;tps://example.com)",
+        "",
+        "[remote]: &#32;HTTPS://example.com",
+        "",
+        '<a href=" &#9;https://example.com">remote</a> <img src=" &#32;//example.com/p.png">',
+      ].join("\n"),
+    );
+    expect(doc.links).toEqual([
+      { url: " ./here.md", image: false, line: 2, endLine: 2 },
+      { url: "./a b.md", image: false, line: 2, endLine: 2 },
+    ]);
+  });
 });

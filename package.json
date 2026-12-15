@@ -7,6 +7,7 @@
     "@types/mdast": "^4.0.4",
     "commander": "^15.0.0",
     "github-slugger": "^2.0.0",
+    "hast-util-raw": "^9.2.2",
     "hast-util-sanitize": "^5.0.2",
     "hast-util-to-string": "^3.0.1",
     "htmlparser2": "^10.0.0",
@@ -16,6 +17,7 @@
     "micromark-extension-gfm": "^3.0.0",
     "smol-toml": "^1.9.1",
     "unist-util-visit": "^5.2.0",
+    "vfile": "^6.0.3",
     "zod": "^4.6.5"
   },
   "scripts": {

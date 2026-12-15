@@ -1,4 +1,5 @@
 import GithubSlugger from "github-slugger";
+import { raw } from "hast-util-raw";
 import { defaultSchema } from "hast-util-sanitize";
 import { toString } from "hast-util-to-string";
 import { Parser } from "htmlparser2";
@@ -8,6 +9,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { toHast } from "mdast-util-to-hast";
 import { gfm } from "micromark-extension-gfm";
 import { visit } from "unist-util-visit";
+import { VFile } from "vfile";
 
 /** Inclusive, one-based source lines. */
 interface SourceLines {
@@ -49,6 +51,9 @@ function sourceLines(position: NonNullable<Root["position"]>): SourceLines {
 const htmlTags = new Set(defaultSchema.tagNames);
 // The schema also permits inputs generated for GFM task lists; raw inputs are stripped.
 htmlTags.delete("input");
+// GitHub preserves these tags, which are absent from the bundled schema.
+htmlTags.add("mark");
+htmlTags.add("video");
 
 // GFM escapes these tag openers before parsing HTML, including closing tags.
 // Escaping does not change the line numbers used for attribute evidence.
@@ -64,31 +69,46 @@ const headingDepths = new Map<string, MarkdownHeading["depth"]>([
   ["h6", 6],
 ]);
 
-function readHtmlLocations(
+type HtmlAttributes = Map<string, SourceLines & { value: string }>;
+
+function locationKey(line: number, offset: number, tag: string): string {
+  return `${String(line)}:${String(offset)}:${tag}`;
+}
+
+function readHtmlAttributes(
   html: string,
   startLine: number,
-  addAnchor: (id: string, line: number) => void,
-  links: MarkdownLink[],
+  startOffset: number,
+  locations: Map<string, HtmlAttributes>,
 ): void {
-  const filteredHtml = html.replace(gfmTagFilter, "&lt;");
   let line = startLine;
   let previousOffset = 0;
-  const attributes = new Map<string, SourceLines & { value: string }>();
+  let attributes: HtmlAttributes = new Map();
 
   function lineAt(offset: number): number {
-    line += (
-      filteredHtml.slice(previousOffset, offset).match(/\r\n|\r|\n/g) ?? []
-    ).length;
+    line += (html.slice(previousOffset, offset).match(/\r\n|\r|\n/g) ?? [])
+      .length;
     previousOffset = offset;
     return line;
   }
 
   const parser = new Parser({
-    onopentagname() {
-      attributes.clear();
+    onopentagname(tag) {
+      attributes = new Map();
+      const offset = parser.startIndex;
+      locations.set(
+        locationKey(lineAt(offset), startOffset + offset, tag),
+        attributes,
+      );
     },
     onattribute(name, value) {
-      if (name !== "id" && name !== "href" && name !== "src") return;
+      if (
+        name !== "id" &&
+        name !== "href" &&
+        name !== "src" &&
+        name !== "srcset"
+      )
+        return;
       if (attributes.has(name)) return;
       attributes.set(name, {
         value,
@@ -96,29 +116,41 @@ function readHtmlLocations(
         endLine: lineAt(parser.endIndex),
       });
     },
-    onopentag(tag, _attributes, implied) {
-      if (implied || !htmlTags.has(tag)) return;
-      const id = attributes.get("id");
-      if (id?.value) addAnchor(id.value, id.line);
-
-      if (tag !== "a" && tag !== "img") return;
-      const image = tag === "img";
-      const destination = attributes.get(image ? "src" : "href");
-      if (destination && isLocal(destination.value)) {
-        links.push({
-          url: destination.value,
-          image,
-          line: destination.line,
-          endLine: destination.endLine,
-        });
-      }
-    },
   });
-  parser.end(filteredHtml);
+  parser.end(html);
+}
+
+function readHtmlLink(
+  tag: string,
+  parentTag: string | undefined,
+  attributes: HtmlAttributes,
+): MarkdownLink | undefined {
+  if (tag === "source" && parentTag === "picture") {
+    const srcset = attributes.get("srcset");
+    // GitHub retains only the first candidate; its descriptor is not part of the URL.
+    const url = srcset?.value.trim().split(/[,\t\n\f\r ]/, 1)[0];
+    if (srcset && url && isLocal(url)) {
+      return { url, image: true, line: srcset.line, endLine: srcset.endLine };
+    }
+    return;
+  }
+  if (tag !== "a" && tag !== "img") return;
+  const image = tag === "img";
+  const destination = attributes.get(image ? "src" : "href");
+  if (destination && isLocal(destination.value)) {
+    return {
+      url: destination.value,
+      image,
+      line: destination.line,
+      endLine: destination.endLine,
+    };
+  }
 }
 
 function isLocal(url: string): boolean {
-  return !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(url);
+  return !/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(
+    url.replace(/[\t\r\n]/g, "").trimStart(),
+  );
 }
 
 function readMarkdownLinks(tree: Root): Map<number, MarkdownLink> {
@@ -169,7 +201,18 @@ export function parseMarkdown(source: string): ParsedMarkdown {
   const markdownLinks = readMarkdownLinks(tree);
   // Use the rendered structure to omit surplus table cells and unreferenced
   // footnotes. Keep the Markdown tree for original destinations and definitions.
-  const rendered = toHast(tree, { allowDangerousHtml: true });
+  const projected = toHast(tree, { allowDangerousHtml: true });
+  const htmlAttributes = new Map<string, HtmlAttributes>();
+  visit(projected, "raw", (node) => {
+    node.value = node.value.replace(gfmTagFilter, "&lt;");
+    const start = node.position?.start;
+    if (start?.offset !== undefined) {
+      readHtmlAttributes(node.value, start.line, start.offset, htmlAttributes);
+    }
+  });
+  // Parse the whole rendered tree so inline HTML fragments share their real
+  // nesting. Match opening tags back to the tokenizer's attribute ranges.
+  const rendered = raw(projected, { file: new VFile(source) });
   const slugger = new GithubSlugger();
   const headings: MarkdownHeading[] = [];
   const anchors = new Map<string, number>();
@@ -179,21 +222,34 @@ export function parseMarkdown(source: string): ParsedMarkdown {
     if (!anchors.has(id)) anchors.set(id, line);
   };
 
-  visit(rendered, ["element", "raw"] as const, (node) => {
+  visit(rendered, "element", (node, _index, parent) => {
     if (!node.position) return;
     const lines = sourceLines(node.position);
-    if (node.type === "raw") {
-      readHtmlLocations(node.value, lines.line, addAnchor, links);
-      return;
+    const { offset } = node.position.start;
+    const attributes =
+      offset === undefined
+        ? undefined
+        : htmlAttributes.get(locationKey(lines.line, offset, node.tagName));
+    if (attributes && htmlTags.has(node.tagName)) {
+      const id = attributes.get("id");
+      if (id?.value) addAnchor(id.value, id.line);
+      const link = readHtmlLink(
+        node.tagName,
+        parent?.type === "element" ? parent.tagName : undefined,
+        attributes,
+      );
+      if (link) links.push(link);
     }
 
     const depth = headingDepths.get(node.tagName);
     if (depth !== undefined) {
-      const text = toString(node);
+      const text = toString(node)
+        .replace(/[ \t]*\r?\n[ \t]*/g, " ")
+        .trim();
       const anchor = slugger.slug(text);
       headings.push({ ...lines, depth, text, anchor });
       addAnchor(anchor, lines.line);
-    } else if (node.tagName === "table") {
+    } else if (node.tagName === "table" && !attributes) {
       const rows: MarkdownTable["rows"] = [];
       visit(node, "element", (row) => {
         if (row.tagName === "tr" && row.position) {
@@ -207,7 +263,6 @@ export function parseMarkdown(source: string): ParsedMarkdown {
       });
       tables.push({ ...lines, rows });
     } else if (node.tagName === "a" || node.tagName === "img") {
-      const offset = node.position.start.offset;
       const link = offset === undefined ? undefined : markdownLinks.get(offset);
       if (link) links.push(link);
     }
