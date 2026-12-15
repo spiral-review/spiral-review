@@ -157,13 +157,13 @@ describe("parseMarkdown", () => {
   it("ignores Markdown and HTML lookalikes in code and escaped Markdown", () => {
     const doc = parseMarkdown(
       [
-        "`[inline](missing.md) <a id='fake-inline'>` and \\[escaped](missing.md)",
+        "`[inline](missing.md) <a id='fake-inline' href='missing.md'>` and \\[escaped](missing.md)",
         "",
         "~~~md",
         "# Fake Heading",
         "![image](missing.png)",
         "[ref]: missing.md",
-        "<div id='fake-block'></div>",
+        "<div id='fake-block'><img src='missing.png'></div>",
         "~~~",
         "",
         "    [indented](missing.md)",
@@ -179,5 +179,89 @@ describe("parseMarkdown", () => {
     expect(doc.links).toEqual([
       { url: "README.md", image: false, line: 13, endLine: 13 },
     ]);
+  });
+  it("locates rendered HTML links and images at their destination attributes", () => {
+    const doc = parseMarkdown(
+      [
+        'An <a href="./one.md">inline link</a>.',
+        "",
+        "<div>",
+        "  <a",
+        "    href=",
+        '    "./two.md?a=1&amp;b=2"',
+        "  >two</a>",
+        '  <img src="./three.png" alt="three">',
+        '  <img src="//example.com/four.png" alt="four">',
+        '  <!-- <a href="missing.md">ignored</a> -->',
+        "</div>",
+        "",
+        "> <a",
+        ">   id='nested-id'",
+        ">   href='nested.md'>nested</a>",
+      ].join("\r\n"),
+    );
+
+    expect(doc.links).toEqual([
+      { url: "./one.md", image: false, line: 1, endLine: 1 },
+      { url: "./two.md?a=1&b=2", image: false, line: 5, endLine: 6 },
+      { url: "./three.png", image: true, line: 8, endLine: 8 },
+      { url: "nested.md", image: false, line: 15, endLine: 15 },
+    ]);
+    expect(doc.anchors.get("nested-id")).toBe(14);
+  });
+
+  it("excludes escaped or stripped HTML elements from links and anchors", () => {
+    const doc = parseMarkdown(
+      [
+        '<style id="style-id"><a href="still-visible.md" id="visible-id">visible</a></style>',
+        "",
+        '<script id="script-id">example</script>',
+        "",
+        '<button id="button-id">button</button> <span id="span-id">ok</span>',
+        "",
+        '<iframe id="frame-id" src="missing.md"></iframe>',
+      ].join("\n"),
+    );
+
+    expect([...doc.anchors]).toEqual([
+      ["visible-id", 1],
+      ["span-id", 5],
+    ]);
+    expect(doc.links).toEqual([
+      { url: "still-visible.md", image: false, line: 1, endLine: 1 },
+    ]);
+  });
+
+  it("indexes only rendered table cells and footnotes", () => {
+    const doc = parseMarkdown(
+      [
+        "| A | B |",
+        "| - | - |",
+        "| a | [visible](cell.md) | [hidden](extra.md) <span id='extra'> |",
+        "",
+        "A note.[^used]",
+        "",
+        "[^unused]: [hidden](unused.md) and <a id='unused-id'></a>",
+        "",
+        "    ## Hidden",
+        "",
+        "[^used]: [visible](used.md)",
+        "",
+        "    ## Visible",
+      ].join("\n"),
+    );
+
+    expect(doc.tables[0]?.rows).toEqual([
+      { line: 1, cells: ["A", "B"] },
+      { line: 3, cells: ["a", "visible"] },
+    ]);
+    expect(doc.links).toEqual([
+      { url: "cell.md", image: false, line: 3, endLine: 3 },
+      { url: "used.md", image: false, line: 11, endLine: 11 },
+    ]);
+    expect(doc.headings).toEqual([
+      { depth: 2, text: "Visible", anchor: "visible", line: 13, endLine: 13 },
+    ]);
+    expect([...doc.anchors]).toEqual([["visible", 13]]);
   });
 });
