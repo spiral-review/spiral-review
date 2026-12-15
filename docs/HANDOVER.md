@@ -1,23 +1,23 @@
 # Handover
 
-Updated: 2026-12-15, Plan 004 C01 review stop
+Updated: 2026-12-15, Plan 004 C01 (#55)
 
 ## Where we are
 
-Plan 003 (MVP local path) is merged. [Plan 004](plans/004_docs-review.md) is merged; C01 is pushed with no implementation PR. Its third independent review still found F8.
+Plan 003 (MVP local path) and [Plan 004](plans/004_docs-review.md) C01 (#55) are done. C01 reads Markdown structure, GitHub heading anchors, and local link locations. The anchor finding from #54 was fixed and passed independent review.
 
 ## Prove it
 
 Run: `pnpm install --frozen-lockfile && pnpm check && pnpm build`
-Expect: 433 tests pass, 2 opt-in live tests skip, and the build emits `dist/`.
+Expect: 447 tests pass, 2 opt-in live tests skip, and the build emits `dist/`. `pnpm vitest run src/core/docs/markdown.test.ts` passes all 14 C01 acceptance tests.
 
 ## Active chunk
 
-C01 — `feat/plan-004-c01-docs-review` at `4482e7e`.
+C02 — Named `immutable-doc` check.
 
 ## Next action
 
-Confirm on this PR that C01 should resume with F8, then merge the handover and run `execute-plan docs/plans/004_docs-review.md`.
+`execute-plan docs/plans/004_docs-review.md`
 
 ## Decisions not to reopen
 
@@ -40,7 +40,6 @@ Confirm on this PR that C01 should resume with F8, then merge the handover and r
 
 ## Known issues
 
-- C01 F8: GitHub assigns `#important-notices-` to `# Important Notices <!-- omit in toc -->`; slugging trimmed text produces `#important-notices` and breaks lookup of the valid fragment.
 - Deferred (flaky-test fix review F1): OpenCode reviewer `close()` before `connect` is a no-op, so a review in startup can start a server after `close()` returned; pre-existing, `close()` contract undocumented.
 - Deferred (C07 review F1): a branch name over 255 bytes URL-encoded makes state writes fail (ENAMETOOLONG, verdict `error`); hash or truncate long names.
 - Deferred (C10 review F3): `findPr` matches the head branch name only, so a fork PR with the same name can match; C17's head-SHA check limits the harm.
