@@ -243,10 +243,11 @@ export function parseMarkdown(source: string): ParsedMarkdown {
 
     const depth = headingDepths.get(node.tagName);
     if (depth !== undefined) {
-      const text = toString(node)
-        .replace(/[ \t]*\r?\n[ \t]*/g, " ")
-        .trim();
-      const anchor = slugger.slug(text);
+      const renderedText = toString(node).replace(/[ \t]*\r?\n[ \t]*/g, " ");
+      const text = renderedText.trim();
+      // Markdown removes delimiter whitespace, but an inline comment can leave
+      // spaces in the rendered heading that GitHub preserves in its slug.
+      const anchor = slugger.slug(attributes ? text : renderedText);
       headings.push({ ...lines, depth, text, anchor });
       addAnchor(anchor, lines.line);
     } else if (node.tagName === "table" && !attributes) {

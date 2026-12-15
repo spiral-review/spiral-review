@@ -41,6 +41,21 @@ describe("parseMarkdown", () => {
     );
   });
 
+  it("preserves the space before an inline comment in a GitHub anchor", () => {
+    const doc = parseMarkdown(
+      "# Important Notices <!-- omit in toc -->\n# Important Notices",
+    );
+
+    expect([...doc.anchors]).toEqual([
+      ["important-notices-", 1],
+      ["important-notices", 2],
+    ]);
+    expect(doc.headings.map(({ text }) => text)).toEqual([
+      "Important Notices",
+      "Important Notices",
+    ]);
+  });
+
   it("reads explicit HTML IDs with their original case and source lines", () => {
     const doc = parseMarkdown(
       [
