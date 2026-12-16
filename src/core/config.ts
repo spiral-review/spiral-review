@@ -18,6 +18,10 @@ export const docsCheckNames = [
 ] as const;
 export type DocsCheckName = (typeof docsCheckNames)[number];
 
+interface DocsConfig {
+  readonly disableChecks: readonly DocsCheckName[];
+}
+
 const docsSchema = z
   .strictObject({
     disable_checks: z.array(z.enum(docsCheckNames)).default([]),
@@ -88,7 +92,7 @@ export interface Config {
   readonly gates: readonly string[];
   readonly gateTimeoutMs: number;
   readonly skip: readonly string[];
-  readonly docs: { readonly disableChecks: readonly DocsCheckName[] };
+  readonly docs?: DocsConfig;
   readonly review: {
     readonly model?: string;
     readonly maxDiffBytes: number;
@@ -147,7 +151,7 @@ function parseSettings<T>(text: string, schema: z.ZodType<T>): T {
 }
 
 /** Only this setting comes from the committed merge base. */
-export function parseDocsConfig(text: string | undefined): Config["docs"] {
+export function parseDocsConfig(text: string | undefined): DocsConfig {
   return parseSettings(text ?? "", committedDocsSchema).docs;
 }
 

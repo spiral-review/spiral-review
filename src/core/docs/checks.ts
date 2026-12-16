@@ -132,11 +132,11 @@ function immutableDoc(input: DocsCheckInput): DocsCheckFinding[] {
     const prd = is(PRDS);
     if (!adr && !plan && !prd) continue;
 
+    // Git can omit text from the diff even for a readable Markdown blob.
+    const before = committedText(input, file, "base", file.path);
+    if (before === undefined) continue;
     let evidence: Evidence | undefined;
     if (file.status === "deleted") {
-      // Git can omit text from the diff even for a readable Markdown blob.
-      const before = committedText(input, file, "base", file.path);
-      if (before === undefined) continue;
       const firstText = sourceLines(before).findIndex(
         (line) => line.trim() !== "",
       );
@@ -144,20 +144,12 @@ function immutableDoc(input: DocsCheckInput): DocsCheckFinding[] {
         before === ""
           ? { side: "deleted" }
           : { side: "base", line: Math.max(0, firstText) + 1 };
-    } else if (
-      file.before !== null &&
-      file.after !== null &&
-      file.before !== file.after
-    ) {
-      if (adr) evidence = immutableEdit(file, file.before, file.after, "adr");
-      if (!evidence && (prd || plan)) {
-        evidence = immutableEdit(
-          file,
-          file.before,
-          file.after,
-          prd ? "prd" : "plan",
-        );
-      }
+    } else {
+      const after = committedText(input, file, "head", file.path);
+      if (after === undefined || before === after) continue;
+      if (adr) evidence = immutableEdit(file, before, after, "adr");
+      if (!evidence && (prd || plan))
+        evidence = immutableEdit(file, before, after, prd ? "prd" : "plan");
     }
     if (!evidence) continue;
 
@@ -335,9 +327,18 @@ function immutableEdit(
   while (offset < oldText.length && oldText[offset] === newText[offset])
     offset++;
   if (offset < oldText.length) {
-    return oldText.slice(offset).endsWith(newText.slice(offset))
-      ? { side: "base", line: lineAt(b, offset) }
-      : { side: "head", line: lineAt(h, offset) };
+    const baseLine = lineAt(b, offset);
+    const headLine = lineAt(h, offset);
+    if (
+      oldText.slice(offset).endsWith(newText.slice(offset)) ||
+      (changedLineInRange(file.diff, "base", baseLine, baseLine) !==
+        undefined &&
+        changedLineInRange(file.diff, "head", headLine, headLine) ===
+          undefined) ||
+      retainsSuffixAfterRemoval(b, baseLine, oldText, newText)
+    )
+      return { side: "base", line: baseLine };
+    return { side: "head", line: headLine };
   }
   const boundary = oldText === "" ? 0 : lineAt(h, oldText.length - 1);
   if (
@@ -351,7 +352,7 @@ function immutableEdit(
     const { side, line, endLine = line } = shapeEdit;
     const changedLine =
       side === "head"
-        ? addedLineInRange(file.diff, line, Math.min(endLine, boundary))
+        ? changedLineInRange(file.diff, side, line, Math.min(endLine, boundary))
         : undefined;
     return { side, line: changedLine ?? line };
   }
@@ -364,33 +365,73 @@ function immutableEdit(
   }
 }
 
-function addedLineInRange(
+/** A whole-line deletion can shift an intact suffix up, even if an append follows it. */
+function retainsSuffixAfterRemoval(
+  baseLines: readonly string[],
+  baseLine: number,
+  before: string,
+  after: string,
+): boolean {
+  const start = baseLines
+    .slice(0, baseLine - 1)
+    .reduce((offset, line) => offset + line.length, 0);
+  let suffix = start + (baseLines[baseLine - 1]?.length ?? 0);
+  for (const line of baseLines.slice(baseLine)) {
+    if (
+      line !== "" &&
+      after.startsWith(line, start) &&
+      after.startsWith(before.slice(suffix), start)
+    )
+      return true;
+    suffix += line.length;
+  }
+  return false;
+}
+
+function changedLineInRange(
   diff: string,
+  side: Snapshot,
   start: number,
   end: number,
 ): number | undefined {
-  let headLine: number | undefined;
+  const marker = side === "base" ? "-" : "+";
+  let number: number | undefined;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) headLine = undefined;
-    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) headLine = Number(hunk[1]);
-    else if (headLine !== undefined) {
-      if (line.startsWith("+") && headLine >= start && headLine <= end)
-        return headLine;
-      if (line.startsWith("+") || line.startsWith(" ")) headLine++;
+    if (line.startsWith("diff --git ")) number = undefined;
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) number = Number(hunk[side === "base" ? 1 : 2]);
+    else if (number !== undefined) {
+      if (line.startsWith(marker) && number >= start && number <= end)
+        return number;
+      if (line.startsWith(marker) || line.startsWith(" ")) number++;
     }
   }
 }
 
-/** Compare HTML tag tokens while keeping attributes' values and all non-tag source intact. */
+const literalHtml = new Set([
+  "iframe",
+  "listing",
+  "noembed",
+  "noframes",
+  "plaintext",
+  "pre",
+  "script",
+  "style",
+  "textarea",
+  "xmp",
+]);
+const collapseWhitespace = (text: string) => text.replace(/[ \t\r\n]+/g, " ");
+
+/** Compare HTML tokens preserving attribute values and literal text. */
 function htmlTokens(source: string): unknown[] {
   // An inline closing tag can be its own Markdown node, without its opener.
   const closing = /^<\/([a-z][\w:-]*)[ \t\r\n]*>$/i.exec(source);
   if (closing) return [["close", closing[1]]];
 
   const tokens: unknown[] = [];
+  const elements: { name: string; literal: boolean }[] = [];
   let offset = 0;
-  function pushTag(token: unknown) {
+  function pushToken(token: unknown) {
     tokens.push(source.slice(offset, parser.startIndex), token);
     offset = parser.endIndex + 1;
   }
@@ -399,11 +440,20 @@ function htmlTokens(source: string): unknown[] {
       onopentag(name, attributes, implied) {
         if (!implied) {
           const selfClosing = source[parser.endIndex - 1] === "/";
-          pushTag(["open", name, attributes, selfClosing]);
+          pushToken(["open", name, attributes, selfClosing]);
+          elements.push({ name, literal: literalHtml.has(name) });
         }
       },
       onclosetag(name, implied) {
-        if (!implied) pushTag(["close", name]);
+        if (!implied) pushToken(["close", name]);
+        if (elements.at(-1)?.name === name) elements.pop();
+      },
+      ontext(text) {
+        pushToken(
+          elements.some(({ literal }) => literal)
+            ? text
+            : collapseWhitespace(text),
+        );
       },
     },
     { decodeEntities: false },
@@ -423,6 +473,9 @@ function changedStructure(
   const headLine = head.position?.start.line ?? 1;
   delete oldFields.position;
   delete newFields.position;
+  // Reference resolution uses the normalized identifier, not the source label.
+  if ("label" in oldFields) delete oldFields.label;
+  if ("label" in newFields) delete newFields.label;
   const edit = {
     side: "head",
     line: headLine,
@@ -445,8 +498,9 @@ function changedStructure(
       extraLines === 0
         ? head.value
         : head.value.split("\n").slice(0, -extraLines).join("\n");
-    const collapse = (text: string) => text.replace(/[ \t\r\n]+/g, " ");
-    return collapse(base.value) === collapse(original) ? undefined : edit;
+    return collapseWhitespace(base.value) === collapseWhitespace(original)
+      ? undefined
+      : edit;
   }
   if ("children" in oldFields && "children" in newFields) {
     const { children: oldChildren, ...oldProps } = oldFields;

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { classify } from "../classify.js";
+import { classify } from "../../index.js";
 import { CONFIG_FILE, loadConfig } from "../config.js";
 import { branchDiff, type BranchDiff } from "../git.js";
 import { runDocsChecks, type DocsCheckInput } from "./checks.js";
@@ -181,6 +181,28 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it("allows whitespace in reference labels without changing their resolution", async () => {
+    const doc = "[See the notes][note ref].\n\n[note ref]: /notes\n";
+    commit({ [prd]: doc });
+    commit({ [prd]: doc.replace("[note ref]:", "[note   ref]:") });
+    expect(runDocsChecks(checkInput(await snapshots()))).toEqual([]);
+  });
+
+  it("ignores collapsed HTML text whitespace and preserves preformatted whitespace", async () => {
+    const literal = "docs/prd/002_literal.md";
+    commit({
+      [prd]: "<div>Keep   this.</div>\n",
+      [literal]: "<pre>Keep   this.</pre>\n",
+    });
+    commit({
+      [prd]: "<div>Keep this.</div>\n",
+      [literal]: "<pre>Keep this.</pre>\n",
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: literal, quote: "<pre>Keep this.</pre>", blocking: true },
+    ]);
+  });
+
   it("quotes the changed line when whitespace introduces a hard break within a paragraph", async () => {
     const doc = "First line\nSecond line\nThird line\n" + amendment;
     commit({ [prd]: doc });
@@ -218,6 +240,28 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it.each([
+    ["unchanged suffix", false, ""],
+    ["later replacement", false, "Later guidance revised.\n"],
+    ["binary diff", true, ""],
+  ])(
+    "quotes the removed requirement before an append (%s)",
+    async (_, binary, later) => {
+      const requirement = "Do not ship unsigned artifacts.";
+      const prefix = "# Work\n\nKeep A.\n\n";
+      const suffix = "Keep C.\n";
+      const oldLater = later === "" ? "" : "Later guidance.\n";
+      commit({
+        ...(binary ? { ".gitattributes": `${prd} -diff\n` } : {}),
+        [prd]: prefix + requirement + "\n\n" + suffix + oldLater,
+      });
+      commit({ [prd]: prefix + suffix + later + amendment });
+      expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+        { file: prd, line: 0, quote: requirement, blocking: true },
+      ]);
+    },
+  );
+
   it("cites an empty file deletion and ignores newly added docs", async () => {
     commit({ [plan]: "" });
     commit({ [plan]: null, [prd]: "# New\n" });
@@ -252,6 +296,18 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it("reports edits to readable committed Markdown marked binary by Git attributes", async () => {
+    commit({ ".gitattributes": `${prd} -diff\n`, [prd]: "Keep this.\n" });
+    commit({ [prd]: "Drop this.\n" });
+    const diff = await snapshots();
+    expect(diff.files).toMatchObject([
+      { path: prd, binary: true, before: null, after: null },
+    ]);
+    expect(runDocsChecks(checkInput(diff))).toMatchObject([
+      { file: prd, line: 1, quote: "Drop this.", blocking: true },
+    ]);
+  });
+
   it("looks at both paths of a cross-kind rename and allows an unchanged rename", async () => {
     const body =
       "# Work\n\nOne long paragraph to keep rename detection stable.\n\nKeep this too.\n\nKeep this as well.\n";
@@ -279,6 +335,17 @@ describe("immutable-doc", () => {
 });
 
 describe("the docs check registry", () => {
+  it("preserves classification with a programmatic config without a docs setting", async () => {
+    const loaded = await loadConfig(root);
+    const { gates, gateTimeoutMs, skip, review, tiers } = loaded.config;
+    expect(
+      classify([], {
+        ...loaded,
+        config: { gates, gateTimeoutMs, skip, review, tiers },
+      }).tier,
+    ).toBe("trivial");
+  });
+
   it("honors a switch at the merge base even if removed at head", async () => {
     commit({ [plan]: execution, [CONFIG_FILE]: disable });
     commit({ [plan]: "# Rewritten work\n", [CONFIG_FILE]: null });
