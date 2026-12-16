@@ -208,7 +208,10 @@ describe("decision log", () => {
   it("AC7d: appending only an agent row is execution", () => {
     const r = classify([decisions([...owned, ["New choice", "agent"]])]);
     expect(r.loop).toBe("execution");
-    expect(r.files[0]?.loop).toBe("execution");
+    expect(r.files[0]).toMatchObject({
+      loop: "execution",
+      agentRowsOnly: true,
+    });
     expect(r.reasons).toContainEqual({
       source: "rule",
       text: "loop execution: docs/decisions.md only appends agent rows",
@@ -240,6 +243,7 @@ describe("decision log", () => {
     );
     const r = classify([modified("docs/decisions.md", before, log(owned))]);
     expect(r.loop).toBe("execution");
+    expect(r.files[0]?.agentRowsOnly).toBe(true);
   });
 
   it("AC7c: an edited row is feature", () => {
@@ -247,6 +251,7 @@ describe("decision log", () => {
       decisions([["Use JavaScript", "Luca Dalla Valle"], tail]),
     ]);
     expect(r.loop).toBe("feature");
+    expect(r.files[0]?.agentRowsOnly).toBe(false);
     expect(r.reasons).toContainEqual({
       source: "rule",
       text: "loop feature: docs/decisions.md edits or removes a row",
@@ -312,6 +317,7 @@ describe("decision log", () => {
     const t = tiers([], { strategy: ["docs/decisions.md"], feature: [] });
     const r = classify([decisions([...owned, ["New", "agent"]])], t);
     expect(r.loop).toBe("strategy");
+    expect(r.files[0]?.agentRowsOnly).toBe(false);
   });
 });
 

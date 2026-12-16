@@ -51,6 +51,8 @@ export interface FileLoop {
   readonly loop: Loop;
   /** A modified plan or `ROADMAP.md` whose only change checks boxes. */
   readonly boxOnly: boolean;
+  /** A modified decision log with only agent appends or table realignment. */
+  readonly agentRowsOnly: boolean;
 }
 
 export interface KindAndLoop {
@@ -100,15 +102,14 @@ export function kindAndLoop(
   };
   const reasons: Reason[] = [];
   const results = files.map((file) => {
-    const { loop, boxOnly, reason } = fileLoop(file, loopGlobs);
+    const { reason, ...facts } = fileLoop(file, loopGlobs);
     if (reason !== undefined) reasons.push(rule(reason));
     return {
       path: file.path,
       ...(file.oldPath === undefined ? {} : { oldPath: file.oldPath }),
       status: file.status,
       docs: isDocs(file, docsGlobs),
-      loop,
-      boxOnly,
+      ...facts,
     };
   });
 
@@ -134,7 +135,7 @@ export function kindAndLoop(
 function fileLoop(
   file: LoopFile,
   globs: Record<Exclude<Loop, "execution">, readonly string[]>,
-): { loop: Loop; boxOnly: boolean; reason?: string } {
+): Pick<FileLoop, "loop" | "boxOnly" | "agentRowsOnly"> & { reason?: string } {
   const paths = pathsOf(file);
   const matches = (["strategy", "feature"] as const).flatMap((loop) =>
     globs[loop].flatMap((glob) =>
@@ -144,7 +145,8 @@ function fileLoop(
     ),
   );
   const top = matches[0];
-  if (top === undefined) return { loop: "execution", boxOnly: false };
+  const noExemption = { boxOnly: false, agentRowsOnly: false };
+  if (top === undefined) return { loop: "execution", ...noExemption };
   const only = (glob: string) => matches.every((m) => m.glob === glob);
   const text =
     file.status === "modified" && file.before !== null && file.after !== null
@@ -159,6 +161,7 @@ function fileLoop(
     return {
       loop: "execution",
       boxOnly,
+      agentRowsOnly: false,
       reason: `loop execution: ${file.path} only checks boxes`,
     };
 
@@ -167,18 +170,19 @@ function fileLoop(
     return edit === undefined
       ? {
           loop: "execution",
-          boxOnly,
+          boxOnly: false,
+          agentRowsOnly: true,
           reason: `loop execution: ${file.path} only appends agent rows`,
         }
       : {
           loop: "feature",
-          boxOnly,
+          ...noExemption,
           reason: `loop feature: ${file.path} ${edit}`,
         };
   }
   return {
     loop: top.loop,
-    boxOnly,
+    ...noExemption,
     reason: `loop ${top.loop}: ${top.path} matches ${top.glob}`,
   };
 }

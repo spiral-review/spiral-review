@@ -1,0 +1,275 @@
+import { execFileSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { expect, it } from "vitest";
+import { parseConfig } from "../config.js";
+import { branchDiff } from "../git.js";
+import { kindAndLoop } from "../loops.js";
+import { selectDiff, type SelectFile } from "../selection.js";
+import { selectDocs, withDocsReviewInput } from "./selection.js";
+
+type File = SelectFile & {
+  status: "modified" | "renamed";
+  before: string;
+  after: string;
+};
+const file = (path: string, diff = `${path}\n`): File => ({
+  path,
+  diff,
+  status: "modified",
+  before: "previous\n",
+  after: "changed\n",
+});
+const select = (files: readonly File[], toml = "") => {
+  const config = parseConfig(toml);
+  return selectDocs(files, kindAndLoop(files, config.tiers).files, config);
+};
+
+it("keeps cross-kind renames in code and uses configured docs and loop globs", () => {
+  const files = [
+    { ...file("archive/old.md"), oldPath: "src/old.ts", status: "renamed" },
+    {
+      ...file("archive/adr.md"),
+      oldPath: "docs/adr/adr.md",
+      status: "renamed",
+    },
+    file("handbook/guide.txt"),
+    file("Readme.rst"),
+    file("source.ts"),
+  ] satisfies File[];
+  const config = parseConfig(
+    "[tiers]\ndocs = ['handbook/**']\n[tiers.loops]\nfeature = ['handbook/**']",
+  );
+  const docs = selectDocs(
+    files,
+    kindAndLoop(files, config.tiers).files,
+    config,
+  );
+  const code = selectDiff(files, config);
+  expect(docs.included).toEqual([
+    { path: "archive/adr.md", loop: "strategy" },
+    { path: "handbook/guide.txt", loop: "feature" },
+    { path: "Readme.rst", loop: "execution" },
+  ]);
+  expect(docs.diff).toBe("archive/adr.md\nhandbook/guide.txt\nReadme.rst\n");
+  expect(code.diff).toBe("archive/old.md\nsource.ts\n");
+});
+
+it("exempts only box checks and appended agent rows from review coverage", () => {
+  const header = "| Decision | Made By |\n| --- | --- |\n";
+  const before = `${header}| Previous | owner |\n`;
+  const files = [
+    {
+      ...file("docs/plans/001_plan.md"),
+      before: "- [ ] C01\n",
+      after: "- [x] C01\n",
+    },
+    {
+      ...file("ROADMAP.md"),
+      before: "- [ ] Step\n",
+      after: "- [X] Step\n",
+    },
+    {
+      ...file("docs/decisions.md"),
+      before,
+      after: `${before}| New | agent |\n| Also new | agent (questionable) |\n`,
+    },
+  ] as const;
+  expect(select(files)).toMatchObject({
+    diff: "",
+    included: [],
+    omitted: [],
+    coverage: { reviewed: 0, total: 0, partial: false },
+  });
+  const substantive = [
+    { ...files[0], after: "- [x] C01: changed text\n" },
+    { ...files[1], after: "- [ ] Step\n- [ ] New step\n" },
+    {
+      ...files[2],
+      after: `${before}| Correction. Replaces: Previous | agent |\n`,
+    },
+  ];
+  expect(select(substantive).included.map((f) => f.loop)).toEqual([
+    "feature",
+    "strategy",
+    "feature",
+  ]);
+  expect(
+    select(files, "[tiers.loops]\nstrategy = ['docs/decisions.md']").included,
+  ).toEqual([{ path: "docs/decisions.md", loop: "strategy" }]);
+});
+
+it("fits whole patches by loop priority using independent UTF-8 byte allowances", () => {
+  const files = [
+    file("README.md", "r".repeat(12)),
+    file("docs/plans/big.md", "é".repeat(51)),
+    file("docs/plans/a.md", "f".repeat(40)),
+    file("docs/plans/b.md", "g".repeat(40)),
+    file("docs/adr/choice.md", "é".repeat(30)),
+    file("src/a.ts", "c".repeat(100)),
+    file("vendor/guide.md", "v"),
+  ];
+  const config = parseConfig(
+    "skip = ['vendor/**']\n[review]\nmax_diff_bytes = 100",
+  );
+  const docs = selectDocs(
+    files,
+    kindAndLoop(files, config.tiers).files,
+    config,
+  );
+  expect(docs).toMatchObject({
+    diff: "é".repeat(30) + "f".repeat(40),
+    bytes: 100,
+    coverage: { reviewed: 2, total: 5, partial: true },
+    included: [
+      { path: "docs/adr/choice.md", loop: "strategy" },
+      { path: "docs/plans/a.md", loop: "feature" },
+    ],
+    omitted: [
+      { path: "vendor/guide.md", reason: "skipped" },
+      { path: "docs/plans/big.md", reason: "over max_diff_bytes" },
+      { path: "docs/plans/b.md", reason: "over max_diff_bytes" },
+      { path: "README.md", reason: "over max_diff_bytes" },
+    ],
+  });
+  expect(selectDiff(files, config).diff).toBe("c".repeat(100));
+  expect(
+    select(
+      [file("README.md", "é".repeat(51))],
+      "[review]\nmax_diff_bytes = 100",
+    ),
+  ).toMatchObject({
+    bytes: 0,
+    coverage: { reviewed: 0, total: 1, partial: true },
+  });
+});
+
+it("builds docs reviewer input with only included lenses and context at the captured head", async () => {
+  const repo = mkdtempSync(join(tmpdir(), "spiral-docs-selection-"));
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ],
+      { cwd: repo, encoding: "utf8" },
+    ).trim();
+  const write = (path: string, text: string) => {
+    mkdirSync(dirname(join(repo, path)), { recursive: true });
+    writeFileSync(join(repo, path), text);
+  };
+  const commit = (subject: string) => {
+    git("add", "-A");
+    git("commit", "-qm", subject);
+  };
+  try {
+    git("init", "-qb", "main");
+    write("AGENTS.md", "Committed agent context\n");
+    write("docs/decisions.md", "Committed decisions\n");
+    write("docs/prd/002 spec.md", "Committed parent PRD\n");
+    write("docs/prd/unrelated.md", "An unrelated PRD\n");
+    write("docs/adr/accepted.md", "Committed ADR context\n");
+    write("rules.txt", "Committed reviewer instructions\n");
+    write("src/a.ts", "const value = 'base';\n");
+    commit("base");
+    git("switch", "-qc", "feature");
+    write(
+      "docs/plans/plan.md",
+      "# Plan\n\n[Parent][prd]\n\n[prd]: ../prd/002%20spec.md#goals\n",
+    );
+    write("docs/adr/choice.md", "# Choice\n");
+    write("README.md", "# Command reference\n");
+    write("src/a.ts", "const value = 'captured';\n");
+    commit("captured head");
+    const branch = await branchDiff(repo, { base: "main" });
+    write("src/a.ts", "const value = 'new head';\n");
+    commit("advance head");
+    write("rules.txt", "Dirty instructions\n");
+    write("AGENTS.md", "Dirty agent context\n");
+    write("untracked.md", "Untracked document\n");
+    const config = parseConfig(
+      "instructions = 'rules.txt'\n[review]\nmodel = 'p/m'",
+    );
+    const classified = kindAndLoop(branch.files, config.tiers).files;
+    const docs = selectDocs(branch.files, classified, config);
+    const code = selectDiff(branch.files, config);
+    expect(docs.diff).not.toContain("src/a.ts");
+    expect(code.diff).toBe(
+      branch.files.find((f) => f.path === "src/a.ts")?.diff,
+    );
+
+    let snapshot: string | undefined;
+    await withDocsReviewInput(repo, branch, docs, config, (input) => {
+      snapshot = input.cwd;
+      expect(input.model).toBe("p/m");
+      expect(input.diff).toBe(docs.diff);
+      expect(input.instructions).toContain("## Strategy lens");
+      expect(input.instructions).toContain("## Feature lens");
+      expect(input.instructions).toContain("## Execution lens");
+      expect(input.instructions).toContain("1–3 exact lines");
+      expect(input.instructions).toContain("failureScenario");
+      for (const context of [
+        "AGENTS.md",
+        "docs/decisions.md",
+        "docs/adr/accepted.md",
+        "docs/prd/002 spec.md",
+        "rules.txt",
+        "Committed reviewer instructions",
+      ])
+        expect(input.instructions).toContain(context);
+      expect(input.instructions).not.toMatch(
+        /Dirty|untracked\.md|unrelated\.md/,
+      );
+      expect(readFileSync(join(input.cwd, "src/a.ts"), "utf8")).toContain(
+        "'captured'",
+      );
+      expect(readFileSync(join(input.cwd, "AGENTS.md"), "utf8")).toContain(
+        "Committed agent context",
+      );
+      expect(existsSync(join(input.cwd, "untracked.md"))).toBe(false);
+      return Promise.resolve();
+    });
+    expect(snapshot && existsSync(snapshot)).toBe(false);
+
+    const bounded = {
+      ...config,
+      review: {
+        ...config.review,
+        maxDiffBytes: Buffer.byteLength(
+          branch.files
+            .filter((f) => f.path.startsWith("docs/"))
+            .map((f) => f.diff)
+            .join(""),
+        ),
+      },
+    };
+    const limited = selectDocs(branch.files, classified, bounded);
+    const failed = new Error("reviewer failed");
+    await expect(
+      withDocsReviewInput(repo, branch, limited, bounded, (input) => {
+        snapshot = input.cwd;
+        expect(input.diff).not.toContain("README.md");
+        expect(input.instructions).toContain("README.md");
+        expect(input.instructions).not.toContain("## Execution lens");
+        return Promise.reject(failed);
+      }),
+    ).rejects.toBe(failed);
+    expect(snapshot && existsSync(snapshot)).toBe(false);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
