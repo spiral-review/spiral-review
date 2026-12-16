@@ -107,7 +107,7 @@ None.
 
 Gate: `pnpm check && pnpm build`
 
-- [ ] C01 — Markdown structure and local link locations can be read with their source lines.
+- [x] C01 — Markdown structure and local link locations can be read with their source lines.
       Accept: `pnpm vitest run src/core/docs/markdown.test.ts`
       Proves: headings, explicit IDs, duplicate GitHub anchors, tables, reference and inline links/images and excluded code spans/blocks.
 - [ ] C02 — The named immutable-doc check reports disallowed edits from committed evidence.
