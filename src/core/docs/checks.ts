@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { Parser } from "htmlparser2";
 import type { ListItem, Nodes, Root, TableCell } from "mdast";
 import { visit } from "unist-util-visit";
 import { CONFIG_FILE, parseDocsConfig, type DocsCheckName } from "../config.js";
@@ -25,13 +26,13 @@ export interface DocsCheckInput {
   readonly readCommitted: (side: Snapshot, file: string) => string | undefined;
 }
 
-type Evidence =
-  | {
-      readonly side: Snapshot;
-      readonly line: number;
-      readonly endLine?: number;
-    }
-  | { readonly side: "deleted" };
+interface LineEvidence {
+  readonly side: Snapshot;
+  readonly line: number;
+  readonly endLine?: number;
+}
+
+type Evidence = LineEvidence | { readonly side: "deleted" };
 
 export interface DocsCheckFinding extends Omit<
   ReviewerFinding,
@@ -62,7 +63,10 @@ export function runDocsChecks(input: DocsCheckInput): Finding[] {
       if (!isRepoPath(finding.file) || finding.file === "") continue;
       const file = changed.get(finding.file);
       if (evidence.side === "deleted") {
-        if (file?.status === "deleted" && file.before === "") {
+        if (
+          file?.status === "deleted" &&
+          committedText(input, file, "base", finding.file) === ""
+        ) {
           findings.push({
             ...resolvedFinding({ ...finding, line: 0, quote: "" }, true),
             docsCheck: check.name,
@@ -71,12 +75,8 @@ export function runDocsChecks(input: DocsCheckInput): Finding[] {
         continue;
       }
 
-      const text = file
-        ? evidence.side === "base"
-          ? file.before
-          : file.after
-        : input.readCommitted(evidence.side, finding.file);
-      if (text == null || text === "") continue;
+      const text = committedText(input, file, evidence.side, finding.file);
+      if (text === undefined || text === "") continue;
       const lines = sourceLines(text);
       const { line, endLine = line } = evidence;
       if (
@@ -104,12 +104,24 @@ export function runDocsChecks(input: DocsCheckInput): Finding[] {
   return deduplicateFindings(findings);
 }
 
+function committedText(
+  input: DocsCheckInput,
+  file: ChangedFile | undefined,
+  side: Snapshot,
+  path: string,
+): string | undefined {
+  if (side === "base") {
+    return file?.before ?? input.readCommitted(side, file?.oldPath ?? path);
+  }
+  return file?.after ?? input.readCommitted(side, path);
+}
+
 const markdown = ["**/*.md", "**/*.markdown"];
 
-function immutableDoc({ files }: DocsCheckInput): DocsCheckFinding[] {
+function immutableDoc(input: DocsCheckInput): DocsCheckFinding[] {
   const findings: DocsCheckFinding[] = [];
-  for (const file of files) {
-    if (file.status === "added" || file.before === null) continue;
+  for (const file of input.files) {
+    if (file.status === "added") continue;
     const paths = [file.oldPath ?? file.path, file.path];
     const is = (glob: string) =>
       paths.some(
@@ -122,16 +134,29 @@ function immutableDoc({ files }: DocsCheckInput): DocsCheckFinding[] {
 
     let evidence: Evidence | undefined;
     if (file.status === "deleted") {
-      const lines = sourceLines(file.before);
-      const firstText = lines.findIndex((line) => line.trim() !== "");
+      // Git can omit text from the diff even for a readable Markdown blob.
+      const before = committedText(input, file, "base", file.path);
+      if (before === undefined) continue;
+      const firstText = sourceLines(before).findIndex(
+        (line) => line.trim() !== "",
+      );
       evidence =
-        file.before === ""
+        before === ""
           ? { side: "deleted" }
           : { side: "base", line: Math.max(0, firstText) + 1 };
-    } else if (file.after !== null && file.before !== file.after) {
-      if (adr) evidence = immutableEdit(file.before, file.after, "adr");
+    } else if (
+      file.before !== null &&
+      file.after !== null &&
+      file.before !== file.after
+    ) {
+      if (adr) evidence = immutableEdit(file, file.before, file.after, "adr");
       if (!evidence && (prd || plan)) {
-        evidence = immutableEdit(file.before, file.after, "append");
+        evidence = immutableEdit(
+          file,
+          file.before,
+          file.after,
+          prd ? "prd" : "plan",
+        );
       }
     }
     if (!evidence) continue;
@@ -187,21 +212,29 @@ function statusCell(
     return table.children[1]?.children[column];
 }
 
-function executionBoxes(doc: ReturnType<typeof parseMarkdown>): ListItem[] {
+function executionChunks(doc: ReturnType<typeof parseMarkdown>): ListItem[] {
   const headings = new Map(doc.headings.map(({ line, text }) => [line, text]));
-  const boxes: ListItem[] = [];
+  const chunks: ListItem[] = [];
   let inExecution = false;
   for (const node of doc.tree.children) {
     if (node.type === "heading" && node.depth <= 2) {
       const label = headings.get(node.position?.start.line ?? 0);
       inExecution = node.depth === 2 && label?.toLowerCase() === "execution";
     }
-    if (!inExecution) continue;
-    visit(node, "listItem", (item) => {
-      if (typeof item.checked === "boolean") boxes.push(item);
-    });
+    if (!inExecution || node.type !== "list") continue;
+    for (const item of node.children) {
+      const paragraph = item.children[0];
+      const label =
+        paragraph?.type === "paragraph" ? paragraph.children[0] : undefined;
+      if (
+        typeof item.checked === "boolean" &&
+        label?.type === "text" &&
+        /^C\d+(?:\s|$)/.test(label.value)
+      )
+        chunks.push(item);
+    }
   }
-  return boxes;
+  return chunks;
 }
 
 function compactSource(
@@ -232,9 +265,10 @@ function compactSource(
 
 /** Check the source prefix as well as its parsed structure: spaces can change either. */
 function immutableEdit(
+  file: ChangedFile,
   before: string,
   after: string,
-  policy: "adr" | "append",
+  policy: "adr" | "prd" | "plan",
 ): Evidence | undefined {
   const base = parseMarkdown(before);
   const head = parseMarkdown(after);
@@ -260,9 +294,9 @@ function immutableEdit(
         }
       }
     }
-  } else {
-    const oldItems = executionBoxes(base);
-    for (const [index, item] of executionBoxes(head).entries()) {
+  } else if (policy === "plan") {
+    const oldItems = executionChunks(base);
+    for (const [index, item] of executionChunks(head).entries()) {
       const start = item.position?.start;
       if (
         oldItems[index]?.checked !== false ||
@@ -313,7 +347,14 @@ function immutableEdit(
     return { side: "head", line: lineAt(h, offset) };
 
   const shapeEdit = changedStructure(base.tree, head.tree, boundary);
-  if (shapeEdit) return shapeEdit;
+  if (shapeEdit) {
+    const { side, line, endLine = line } = shapeEdit;
+    const changedLine =
+      side === "head"
+        ? addedLineInRange(file.diff, line, Math.min(endLine, boundary))
+        : undefined;
+    return { side, line: changedLine ?? line };
+  }
 
   // Heading slugs can change even when consecutive spaces render as one.
   for (const [index, heading] of base.headings.entries()) {
@@ -323,18 +364,77 @@ function immutableEdit(
   }
 }
 
+function addedLineInRange(
+  diff: string,
+  start: number,
+  end: number,
+): number | undefined {
+  let headLine: number | undefined;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) headLine = undefined;
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (hunk) headLine = Number(hunk[1]);
+    else if (headLine !== undefined) {
+      if (line.startsWith("+") && headLine >= start && headLine <= end)
+        return headLine;
+      if (line.startsWith("+") || line.startsWith(" ")) headLine++;
+    }
+  }
+}
+
+/** Compare HTML tag tokens while keeping attributes' values and all non-tag source intact. */
+function htmlTokens(source: string): unknown[] {
+  // An inline closing tag can be its own Markdown node, without its opener.
+  const closing = /^<\/([a-z][\w:-]*)[ \t\r\n]*>$/i.exec(source);
+  if (closing) return [["close", closing[1]]];
+
+  const tokens: unknown[] = [];
+  let offset = 0;
+  function pushTag(token: unknown) {
+    tokens.push(source.slice(offset, parser.startIndex), token);
+    offset = parser.endIndex + 1;
+  }
+  const parser = new Parser(
+    {
+      onopentag(name, attributes, implied) {
+        if (!implied) {
+          const selfClosing = source[parser.endIndex - 1] === "/";
+          pushTag(["open", name, attributes, selfClosing]);
+        }
+      },
+      onclosetag(name, implied) {
+        if (!implied) pushTag(["close", name]);
+      },
+    },
+    { decodeEntities: false },
+  );
+  parser.end(source);
+  tokens.push(source.slice(offset));
+  return tokens;
+}
+
 function changedStructure(
   base: Nodes,
   head: Nodes,
   boundary: number,
-): Evidence | undefined {
+): LineEvidence | undefined {
   const oldFields = { ...base };
   const newFields = { ...head };
   const headLine = head.position?.start.line ?? 1;
   delete oldFields.position;
   delete newFields.position;
-  const edit = { side: "head", line: headLine } as const;
+  const edit = {
+    side: "head",
+    line: headLine,
+    endLine: head.position?.end.line ?? headLine,
+  } as const;
   if (base.type !== head.type) return edit;
+  if (base.type === "html" && head.type === "html") {
+    return base.value === head.value ||
+      isDeepStrictEqual(htmlTokens(base.value), htmlTokens(head.value))
+      ? undefined
+      : edit;
+  }
   if (base.type === "text" && head.type === "text") {
     // An appended soft line can extend the last paragraph without editing it.
     const extraLines = Math.max(

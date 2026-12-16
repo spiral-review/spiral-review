@@ -147,6 +147,49 @@ describe("immutable-doc", () => {
     ).toEqual([plan, scope, example]);
   });
 
+  it("only exempts execution chunk boxes in plans", async () => {
+    const task = execution.replace("C01 — Work", "Notify the owner");
+    const nestedTask = execution + "  - [ ] C02 — Reminder\n";
+    const nestedPlan = "docs/plans/002_nested.md";
+    commit({ [plan]: task, [prd]: execution, [nestedPlan]: nestedTask });
+    commit({
+      [plan]: task.replace("[ ]", "[x]"),
+      [prd]: execution.replace("[ ]", "[x]"),
+      [nestedPlan]: nestedTask.replace("[ ] C02", "[x] C02"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: plan, quote: "- [x] Notify the owner", blocking: true },
+      { file: nestedPlan, quote: "  - [x] C02 — Reminder", blocking: true },
+      { file: prd, quote: "- [x] C01 — Work", blocking: true },
+    ]);
+  });
+
+  it("ignores HTML tag spacing but preserves whitespace in attribute values", async () => {
+    const original = 'See <a id="example">Example</a>.\n';
+    const otherPrd = "docs/prd/002_work.md";
+    commit({ [prd]: original, [otherPrd]: original });
+    commit({
+      [prd]: 'See <a  id = "example">Example</a >.\n',
+      [otherPrd]: 'See <a id=" example">Example</a>.\n',
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      {
+        file: otherPrd,
+        quote: 'See <a id=" example">Example</a>.',
+        blocking: true,
+      },
+    ]);
+  });
+
+  it("quotes the changed line when whitespace introduces a hard break within a paragraph", async () => {
+    const doc = "First line\nSecond line\nThird line\n" + amendment;
+    commit({ [prd]: doc });
+    commit({ [prd]: doc.replace("Second line", "Second line  ") });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: prd, line: 2, quote: "Second line  ", blocking: true },
+    ]);
+  });
+
   it("ignores table realignment and soft wraps but detects Markdown rendered differently", async () => {
     commit({
       [plan]:
@@ -180,6 +223,32 @@ describe("immutable-doc", () => {
     commit({ [plan]: null, [prd]: "# New\n" });
     expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
       { file: plan, line: 0, quote: "", cited: true, blocking: true },
+    ]);
+  });
+
+  it("recovers committed evidence for Markdown deletions marked binary by Git attributes", async () => {
+    const forcedBinary = "docs/adr/force-binary.md";
+    const emptyBinary = "docs/plans/empty-binary.md";
+    commit({
+      ".gitattributes": `${forcedBinary} -diff\n${emptyBinary} -diff\n`,
+      [forcedBinary]: "# Decision\n",
+      [emptyBinary]: "",
+    });
+    commit({ [forcedBinary]: null, [emptyBinary]: null });
+    const diff = await snapshots();
+    expect(diff.files).toMatchObject([
+      { path: forcedBinary, status: "deleted", binary: true, before: null },
+      { path: emptyBinary, status: "deleted", binary: true, before: null },
+    ]);
+    expect(runDocsChecks(checkInput(diff))).toMatchObject([
+      {
+        file: forcedBinary,
+        line: 0,
+        quote: "# Decision",
+        cited: true,
+        blocking: true,
+      },
+      { file: emptyBinary, line: 0, quote: "", cited: true, blocking: true },
     ]);
   });
 
