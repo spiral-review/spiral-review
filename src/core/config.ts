@@ -10,6 +10,23 @@ export const DEFAULT_INSTRUCTIONS = "REVIEW.md";
 /** `LoadedConfig.source` when `.spiral-review.toml` is absent. */
 export const BUILT_IN_DEFAULTS = "built-in defaults";
 
+export const docsCheckNames = [
+  "immutable-doc",
+  "plan-format",
+  "prd-format",
+  "relative-links",
+] as const;
+export type DocsCheckName = (typeof docsCheckNames)[number];
+
+const docsSchema = z
+  .strictObject({
+    disable_checks: z.array(z.enum(docsCheckNames)).default([]),
+  })
+  .prefault({})
+  .transform(({ disable_checks }) => ({ disableChecks: disable_checks }));
+
+const committedDocsSchema = z.object({ docs: docsSchema });
+
 const repoPath = z
   .string()
   .min(1)
@@ -25,6 +42,7 @@ const fileSchema = z.strictObject({
   gate_timeout_ms: z.int().positive().default(300_000),
   /** Globs dropped from the review and from tier size counts. */
   skip: z.array(glob).default([]),
+  docs: docsSchema,
   review: z
     .strictObject({
       model: z
@@ -70,6 +88,7 @@ export interface Config {
   readonly gates: readonly string[];
   readonly gateTimeoutMs: number;
   readonly skip: readonly string[];
+  readonly docs: { readonly disableChecks: readonly DocsCheckName[] };
   readonly review: {
     readonly model?: string;
     readonly maxDiffBytes: number;
@@ -107,8 +126,7 @@ export class ConfigError extends Error {
   override readonly name = "ConfigError";
 }
 
-/** Validates `.spiral-review.toml` text; throws `ConfigError`. */
-export function parseConfig(text: string): Config {
+function parseSettings<T>(text: string, schema: z.ZodType<T>): T {
   let raw: unknown;
   try {
     raw = parse(text);
@@ -118,20 +136,31 @@ export function parseConfig(text: string): Config {
       cause: error,
     });
   }
-  const result = fileSchema.safeParse(raw);
+  const result = schema.safeParse(raw);
   if (!result.success) {
     const problems = result.error.issues.map(
       (issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`,
     );
     throw new ConfigError(`${CONFIG_FILE}: ${problems.join("; ")}`);
   }
-  const { instructions, gates, gate_timeout_ms, skip, review, tiers } =
-    result.data;
+  return result.data;
+}
+
+/** Only this setting comes from the committed merge base. */
+export function parseDocsConfig(text: string | undefined): Config["docs"] {
+  return parseSettings(text ?? "", committedDocsSchema).docs;
+}
+
+/** Validates `.spiral-review.toml` text; throws `ConfigError`. */
+export function parseConfig(text: string): Config {
+  const { instructions, gates, gate_timeout_ms, skip, docs, review, tiers } =
+    parseSettings(text, fileSchema);
   return {
     ...(instructions === undefined ? {} : { instructions }),
     gates,
     gateTimeoutMs: gate_timeout_ms,
     skip,
+    docs,
     review: {
       ...(review.model === undefined ? {} : { model: review.model }),
       maxDiffBytes: review.max_diff_bytes,

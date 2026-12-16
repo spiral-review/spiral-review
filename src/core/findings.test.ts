@@ -72,6 +72,35 @@ describe("reviewOutputSchema", () => {
       );
     }
   });
+
+  it.each([
+    "contradiction",
+    "immutable-doc",
+    "untestable",
+    "missing-case",
+    "broken-link",
+    "doc-format",
+  ])(
+    "accepts docs category %s without granting check provenance or short citation",
+    (category) => {
+      const { findings } = reviewOutputSchema.parse({
+        findings: [
+          {
+            ...base,
+            category,
+            quote: "x",
+            docsCheck: "immutable-doc",
+            cited: true,
+          },
+        ],
+      });
+      expect(findings[0]).not.toHaveProperty("docsCheck");
+      expect(resolveFindings(findings, "", () => "x")[0]).toMatchObject({
+        cited: false,
+        blocking: false,
+      });
+    },
+  );
 });
 
 describe("findingId", () => {
@@ -243,6 +272,18 @@ describe("resolveFindings", () => {
   it("does not block on a quote missing from file and diff", () => {
     const [f] = resolveFindings([{ ...base, quote: "nope(x, y)" }], diff, read);
     expect(f).toMatchObject({ cited: false, blocking: false });
+  });
+
+  it("strips docs check provenance even when an injected reviewer skips the schema", () => {
+    const forged = {
+      ...base,
+      quote: "x",
+      docsCheck: "immutable-doc",
+      cited: true,
+    };
+    const [finding] = resolveFindings([forged], "", () => "x");
+    expect(finding).not.toHaveProperty("docsCheck");
+    expect(finding).toMatchObject({ cited: false, blocking: false });
   });
 
   it("does not cite code from another file's diff", () => {

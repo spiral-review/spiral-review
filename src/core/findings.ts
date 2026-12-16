@@ -1,6 +1,7 @@
 // Findings schema, IDs and blocking rule (ADR-003).
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import type { DocsCheckName } from "./config.js";
 
 export const severities = ["critical", "major", "minor", "nit"] as const;
 export type Severity = (typeof severities)[number];
@@ -16,6 +17,12 @@ export const categories = [
   "performance",
   "tests",
   "maintainability",
+  "contradiction",
+  "immutable-doc",
+  "untestable",
+  "missing-case",
+  "broken-link",
+  "doc-format",
   "other",
 ] as const;
 export type Category = (typeof categories)[number];
@@ -58,6 +65,8 @@ export const reviewOutputSchema = z.object({
 export type ReviewOutput = z.infer<typeof reviewOutputSchema>;
 
 export interface Finding extends ReviewerFinding {
+  /** Set by core for built-in docs checks; never part of reviewer output. */
+  readonly docsCheck?: DocsCheckName;
   readonly id: string;
   /** `quote` found in the finding's own file: its post-change text or its removed lines in the diff. */
   readonly cited: boolean;
@@ -225,6 +234,32 @@ function rank(f: Finding): number {
   return (f.blocking ? 0 : severities.length) + severities.indexOf(f.severity);
 }
 
+export function deduplicateFindings(findings: readonly Finding[]): Finding[] {
+  const byId = new Map<string, Finding>();
+  for (const finding of findings) {
+    const seen = byId.get(finding.id);
+    if (!seen || rank(finding) < rank(seen)) byId.set(finding.id, finding);
+  }
+  return [...byId.values()];
+}
+
+export function resolvedFinding(
+  finding: ReviewerFinding,
+  cited: boolean,
+): Finding {
+  // The schema strips provenance; injected reviewers may bypass the schema.
+  const reported: ReviewerFinding & { docsCheck?: DocsCheckName } = {
+    ...finding,
+  };
+  delete reported.docsCheck;
+  return {
+    ...reported,
+    id: findingId(finding.file, finding.category, finding.quote),
+    cited,
+    blocking: isBlocking(finding, cited),
+  };
+}
+
 /**
  * Adds ID, citation and blocking; merges findings with the same ID, keeping a blocking one, then the most severe.
  * `diff` as for `oldSideHunks`. `readFile` returns the post-change text of a repo-relative path (resolved inside
@@ -241,20 +276,12 @@ export function resolveFindings(
     if (!files.has(file)) files.set(file, readFile(file));
     return files.get(file);
   };
-  const byId = new Map<string, Finding>();
-  for (const f of findings) {
-    const id = findingId(f.file, f.category, f.quote);
-    const cited =
-      isRepoPath(f.file) &&
-      isCited(f.quote, read(f.file), hunks.get(f.file) ?? []);
-    const resolved: Finding = {
-      ...f,
-      id,
-      cited,
-      blocking: isBlocking(f, cited),
-    };
-    const seen = byId.get(id);
-    if (!seen || rank(resolved) < rank(seen)) byId.set(id, resolved);
-  }
-  return [...byId.values()];
+  return deduplicateFindings(
+    findings.map((f) => {
+      const cited =
+        isRepoPath(f.file) &&
+        isCited(f.quote, read(f.file), hunks.get(f.file) ?? []);
+      return resolvedFinding(f, cited);
+    }),
+  );
 }

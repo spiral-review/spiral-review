@@ -110,7 +110,7 @@ Gate: `pnpm check && pnpm build`
 - [x] C01 — Markdown structure and local link locations can be read with their source lines.
       Accept: `pnpm vitest run src/core/docs/markdown.test.ts`
       Proves: headings, explicit IDs, duplicate GitHub anchors, tables, reference and inline links/images and excluded code spans/blocks.
-- [ ] C02 — The named immutable-doc check reports disallowed edits from committed evidence.
+- [x] C02 — The named immutable-doc check reports disallowed edits from committed evidence.
       Accept: `pnpm vitest run src/core/docs/checks.test.ts`
       Proves: AC6, AC19 and the shared evidence/registry contract for AC17/AC20; allowed box checks and append-only text, table realignment versus prose indented into a code block, ADR status only, deletions, and disabled-at-base versus disabled-at-head.
       Depends: C01

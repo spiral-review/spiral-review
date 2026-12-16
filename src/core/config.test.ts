@@ -2,12 +2,18 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ConfigError, loadConfig, parseConfig } from "./config.js";
+import {
+  ConfigError,
+  loadConfig,
+  parseConfig,
+  parseDocsConfig,
+} from "./config.js";
 
 const defaults = {
   gates: [],
   gateTimeoutMs: 300_000,
   skip: [],
+  docs: { disableChecks: [] },
   review: {
     maxDiffBytes: 100_000,
     nitCap: 5,
@@ -38,6 +44,9 @@ gates = ["pnpm lint", "pnpm test"]
 gate_timeout_ms = 1_000
 skip = ["generated/**"]
 
+[docs]
+disable_checks = ["immutable-doc", "plan-format", "prd-format", "relative-links"]
+
 [review]
 model = "opencode/deepseek-v4.1-flash"
 max_diff_bytes = 50_000
@@ -61,6 +70,14 @@ loops.feature = ["specs/**"]
       gates: ["pnpm lint", "pnpm test"],
       gateTimeoutMs: 1_000,
       skip: ["generated/**"],
+      docs: {
+        disableChecks: [
+          "immutable-doc",
+          "plan-format",
+          "prd-format",
+          "relative-links",
+        ],
+      },
       review: {
         model: "opencode/deepseek-v4.1-flash",
         maxDiffBytes: 50_000,
@@ -94,6 +111,12 @@ loops.feature = ["specs/**"]
   it.each([
     ["unknown key", "gate = []", /\(root\): .*gate/],
     ["unknown nested key", "[review]\nnitcap = 1", /review: .*nitcap/],
+    [
+      "unknown docs check",
+      '[docs]\ndisable_checks = ["immutable-docs"]',
+      /docs\.disable_checks\.0: /,
+    ],
+    ["unknown docs setting", "[docs]\ndisable = []", /docs: .*disable/],
     ["wrong type", 'gates = "pnpm check"', /gates: /],
     ["empty gate", 'gates = [" "]', /gates\.0: /],
     ["non-integer", "[review]\nnit_cap = 1.5", /review\.nit_cap: /],
@@ -140,6 +163,22 @@ loops.feature = ["specs/**"]
     const run = () => parseConfig(text);
     expect(run).toThrow(ConfigError);
     expect(run).toThrow(message);
+  });
+});
+
+describe("parseDocsConfig", () => {
+  it("reads just the docs switch from committed configuration", () => {
+    expect(
+      parseDocsConfig(
+        '[review]\nmodel = "legacy"\n[docs]\ndisable_checks = ["immutable-doc"]',
+      ),
+    ).toEqual({
+      disableChecks: ["immutable-doc"],
+    });
+    expect(parseDocsConfig(undefined)).toEqual({ disableChecks: [] });
+    expect(() => parseDocsConfig('[docs]\ndisable_checks = ["typo"]')).toThrow(
+      /docs\.disable_checks\.0/,
+    );
   });
 });
 

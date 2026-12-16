@@ -1,0 +1,246 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { classify } from "../classify.js";
+import { CONFIG_FILE, loadConfig } from "../config.js";
+import { branchDiff, type BranchDiff } from "../git.js";
+import { runDocsChecks, type DocsCheckInput } from "./checks.js";
+
+const plan = "docs/plans/001_work.md";
+const prd = "docs/prd/001_work.md";
+const adr = "docs/adr/ADR-001_work.md";
+const execution = "# Work\n\n## Execution\n\n- [ ] C01 — Work\n";
+const amendment = "\n---\n\n## Amendments\n\nNew guidance.\n";
+const adrText =
+  "# Decision\n\n| **Creation Date** | **Status** |\n| :---: | :---: |\n| 2026-10-11 | Accepted |\n\n## Decision\n\nKeep it.\n";
+const disable = '[docs]\ndisable_checks = ["immutable-doc"]\n';
+
+let root: string;
+
+const git = (...args: string[]) =>
+  execFileSync("git", args, { cwd: root, encoding: "utf8" });
+
+function commit(files: Record<string, string | null>) {
+  for (const [file, text] of Object.entries(files)) {
+    if (text === null) {
+      rmSync(join(root, file));
+    } else {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), text);
+    }
+  }
+  git("add", "-A");
+  git("commit", "-qm", "snapshot");
+}
+
+async function snapshots() {
+  return branchDiff(root, { base: "HEAD^" });
+}
+
+function checkInput(diff: BranchDiff): DocsCheckInput {
+  return {
+    files: diff.files,
+    headFiles: git("ls-tree", "-r", "--name-only", diff.head)
+      .trim()
+      .split("\n"),
+    agents: "",
+    readCommitted(side, file) {
+      const rev = side === "base" ? diff.mergeBase : diff.head;
+      const entry = git("ls-tree", rev, "--", file);
+      return entry === "" ? undefined : git("show", `${rev}:${file}`);
+    },
+  };
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "spiral-checks-"));
+  git("init", "-q");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.com");
+  git("config", "commit.gpgsign", "false");
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("immutable-doc", () => {
+  it("reports edits above Amendments, earlier amendments, ADR decisions and deletions", async () => {
+    const olderPrd = "nested/docs/prd/002_work.md";
+    commit({
+      [prd]: "# Work\n\nOriginal.",
+      [olderPrd]: amendment,
+      [adr]: adrText,
+      [plan]: execution,
+    });
+    commit({
+      [prd]: "# Work\n\nRevised." + amendment,
+      [olderPrd]: amendment.replace("New guidance.", "Old guidance."),
+      [adr]: adrText.replace("Keep it.", "Drop it."),
+      [plan]: null,
+    });
+    const input = checkInput(await snapshots());
+    const findings = runDocsChecks(input);
+    expect(
+      findings.map(({ file, line, quote }) => ({ file, line, quote })),
+    ).toEqual([
+      { file: adr, line: 9, quote: "Drop it." },
+      { file: plan, line: 0, quote: "# Work" },
+      { file: prd, line: 3, quote: "Revised." },
+      { file: olderPrd, line: 6, quote: "Old guidance." },
+    ]);
+    for (const finding of findings) {
+      expect(finding).toMatchObject({
+        id: /^F-[0-9a-f]{6}$/,
+        docsCheck: "immutable-doc",
+        category: "immutable-doc",
+        severity: "critical",
+        confidence: "high",
+        cited: true,
+        blocking: true,
+      });
+      expect(typeof finding.failureScenario).toBe("string");
+      expect(finding.failureScenario).not.toBe("");
+    }
+    expect(runDocsChecks(input)).toEqual(findings);
+  });
+
+  it("allows execution box checks, appended text including a separator, and only the ADR status cell", async () => {
+    const boxOnlyPlan = "docs/plans/002_boxes.md";
+    const longerPlan = execution + "      Accept: `pnpm check`\n";
+    commit({
+      [plan]: execution,
+      [boxOnlyPlan]: longerPlan.replaceAll("\n", "\r\n"),
+      [prd]: "# Work\n",
+      [adr]: adrText,
+    });
+    const checked = execution.replace("[ ]", "[X]");
+    commit({
+      [plan]: checked + amendment,
+      [boxOnlyPlan]: longerPlan.replace("[ ]", "[x]").replaceAll("\n", "\r\n"),
+      [prd]: "# Work\n" + amendment,
+      [adr]: adrText
+        .replace("Accepted", "Superseded by ADR-002")
+        .replaceAll("\n", "\r\n"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toEqual([]);
+  });
+
+  it("rejects unchecking, boxes outside Execution, and checkbox lookalikes in code", async () => {
+    const checked = execution.replace("[ ]", "[x]");
+    const prose = execution.replace("Execution", "Scope");
+    const code = "## Execution\n\n```md\n- [ ] C01 — Example\n```\n";
+    const scope = "docs/plans/002_scope.md";
+    const example = "docs/plans/003_example.md";
+    commit({ [plan]: checked, [scope]: prose, [example]: code });
+    commit({
+      [plan]: execution,
+      [scope]: prose.replace("[ ]", "[x]"),
+      [example]: code.replace("[ ]", "[x]"),
+    });
+    expect(
+      runDocsChecks(checkInput(await snapshots())).map(
+        (finding) => finding.file,
+      ),
+    ).toEqual([plan, scope, example]);
+  });
+
+  it("ignores table realignment and soft wraps but detects Markdown rendered differently", async () => {
+    commit({
+      [plan]:
+        "| A | B |\n| :--- | ---: |\n| Long text | x |\n\nSoft wrap here.\n",
+      [prd]: "# Work\n\nProse.\n",
+      [adr]: adrText,
+    });
+    commit({
+      [plan]:
+        "| A         | B    |\n| :-------- | ---: |\n| Long text | x    |\n\nSoft wrap\nhere.\n",
+      [prd]: "# Work\n\n    Prose.\n",
+      [adr]: adrText.replace("2026-10-11 | Accepted", "2026-10-12 | Proposed"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: adr, line: 5, quote: "| 2026-10-12 | Proposed |" },
+      { file: prd, line: 3, quote: "    Prose." },
+    ]);
+  });
+
+  it("rejects appends that reinterpret existing syntax and edits to short removed lines", async () => {
+    commit({ [plan]: "# Work\n\nHello\n", [prd]: "# Work\n\nx\n" });
+    commit({ [plan]: "# Work\n\nHello\n-----\n", [prd]: "# Work\n" });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: plan, line: 3, quote: "Hello" },
+      { file: prd, line: 0, quote: "x", cited: true, blocking: true },
+    ]);
+  });
+
+  it("cites an empty file deletion and ignores newly added docs", async () => {
+    commit({ [plan]: "" });
+    commit({ [plan]: null, [prd]: "# New\n" });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: plan, line: 0, quote: "", cited: true, blocking: true },
+    ]);
+  });
+
+  it("looks at both paths of a cross-kind rename and allows an unchanged rename", async () => {
+    const body =
+      "# Work\n\nOne long paragraph to keep rename detection stable.\n\nKeep this too.\n\nKeep this as well.\n";
+    const fromCode = body.replace("# Work", "# Another document");
+    commit({ [plan]: body, "src/old.txt": fromCode, [adr]: adrText });
+    mkdirSync(join(root, dirname(prd)));
+    git("mv", plan, "src/renamed.txt");
+    git("mv", "src/old.txt", prd);
+    git("mv", adr, "docs/design.md");
+    commit({
+      "src/renamed.txt": body.replace("Keep this too.", "Drop it."),
+      [prd]: fromCode.replace("Keep this too.", "Edit it."),
+    });
+    const diff = await snapshots();
+    expect(diff.files.map((file) => file.status)).toEqual([
+      "renamed",
+      "renamed",
+      "renamed",
+    ]);
+    expect(runDocsChecks(checkInput(diff))).toMatchObject([
+      { file: prd, quote: "Edit it." },
+      { file: "src/renamed.txt", quote: "Drop it." },
+    ]);
+  });
+});
+
+describe("the docs check registry", () => {
+  it("honors a switch at the merge base even if removed at head", async () => {
+    commit({ [plan]: execution, [CONFIG_FILE]: disable });
+    commit({ [plan]: "# Rewritten work\n", [CONFIG_FILE]: null });
+    expect(runDocsChecks(checkInput(await snapshots()))).toEqual([]);
+  });
+
+  it("ignores a switch added at head, which is high-risk, and reads no working-tree evidence", async () => {
+    commit({ [plan]: execution });
+    commit({ [plan]: "# Rewritten work\n", [CONFIG_FILE]: disable });
+    const diff = await snapshots();
+    expect(classify(diff.files, await loadConfig(root)).tier).toBe("high-risk");
+    writeFileSync(join(root, plan), execution);
+    expect(runDocsChecks(checkInput(diff))).toMatchObject([
+      {
+        file: plan,
+        quote: "# Rewritten work",
+        docsCheck: "immutable-doc",
+        blocking: true,
+      },
+    ]);
+  });
+
+  it("uses the merge base even after the base branch advances", async () => {
+    commit({ [plan]: execution });
+    git("switch", "-qc", "target");
+    commit({ [CONFIG_FILE]: disable });
+    git("switch", "-qc", "work", "HEAD^");
+    commit({ [plan]: "# Rewritten work\n" });
+    const diff = await branchDiff(root, { base: "target" });
+    expect(runDocsChecks(checkInput(diff))).toMatchObject([
+      { file: plan, docsCheck: "immutable-doc", blocking: true },
+    ]);
+  });
+});
