@@ -44,7 +44,8 @@ export const DEFAULT_LOOPS: Readonly<
 export type LoopFile = Pick<
   ChangedFile,
   "path" | "oldPath" | "status" | "before" | "after"
->;
+> &
+  Partial<Pick<ChangedFile, "diff">>;
 
 export interface FileLoop {
   readonly path: string;
@@ -169,7 +170,12 @@ function fileLoop(
     };
 
   if (text !== undefined && only(DECISION_LOG)) {
-    const edit = decisionLogEdit(text.before, text.after);
+    // A type change is rendered as a deletion and addition under one file.
+    const edit = /\n(?:old|deleted file|new file) mode [0-7]{6}\n/.test(
+      file.diff ?? "",
+    )
+      ? "changes file mode"
+      : decisionLogEdit(text.before, text.after);
     return edit === undefined
       ? {
           loop: "execution",
@@ -245,87 +251,76 @@ function checksBoxesOnly(
   return checked.size === 0;
 }
 
-const isRow = (line: string) => line.trimStart().startsWith("|");
-const trimPadding = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, "");
-const cells = (row: string) =>
-  trimPadding(row)
-    .replace(/^\|/, "")
-    .replace(/(?<!\\)\|$/, "")
-    .split(/(?<!\\)\|/)
-    .map(trimPadding);
 const AGENT = new Set(["agent", "agent (questionable)"]);
 const authorText = (text: string) =>
   text.trim().replace(/\s+/g, " ").toLowerCase();
 
-function decisionLogLines(text: string) {
-  const parsed = lines(text).map((text) => ({
-    text,
-    row: false,
-    delimiter: false,
-  }));
-  for (const node of parseMarkdown(text).tree.children) {
+function decisionLog(text: string) {
+  const markdown = parseMarkdown(text);
+  const content = text.split(/\r\n|\r|\n/);
+  const tableLines = new Map<number, string>();
+  let last;
+  for (const node of markdown.tree.children) {
     if (node.type !== "table" || !node.position) continue;
-    for (
-      let i = node.position.start.line - 1;
-      i < node.position.end.line;
-      i++
-    ) {
-      const line = parsed[i];
-      if (line && isRow(line.text)) {
-        line.row = true;
-        line.delimiter = i === node.position.start.line;
-      }
+    const start = node.position.start.line;
+    const end = node.position.end.line;
+    tableLines.set(start + 1, JSON.stringify(node.align ?? []));
+    for (const row of node.children) {
+      if (!row.position) continue;
+      // Use parser cell boundaries and preserve the original inline Markdown,
+      // including surplus cells and spaces inside code spans or links.
+      const cells = row.children.map(({ position }) =>
+        text
+          .slice(position?.start.offset, position?.end.offset)
+          .replace(/^(\|?)[ \t]+|[ \t]+(\|?$)/g, "$1$2"),
+      );
+      tableLines.set(row.position.start.line, JSON.stringify(cells));
     }
+    const rendered = markdown.tables.find(
+      (table) => table.line === start && table.endLine === end,
+    );
+    last = { start, end, rows: rendered?.rows ?? [] };
   }
-  return parsed;
+  return {
+    last,
+    rows: [...tableLines].sort(([a], [b]) => a - b).map(([, row]) => row),
+    content: content.map(
+      (line, i) => tableLines.get(i + 1) ?? JSON.stringify(line),
+    ),
+  };
 }
 
 /** Why a decision log change is more than appending agent rows; undefined when it isn't. */
 function decisionLogEdit(before: string, after: string): string | undefined {
-  const b = decisionLogLines(before);
-  const a = decisionLogLines(after);
-  const normalise = (line: (typeof b)[number]) => {
-    if (!line.row) return JSON.stringify(line.text);
-    const content = cells(line.text);
-    return JSON.stringify(
-      line.delimiter
-        ? content.map((cell) => cell.replace(/-+/, "---"))
-        : content,
-    );
-  };
-  const bn = b.map(normalise);
-  const an = a.map(normalise);
+  const b = decisionLog(before);
+  const a = decisionLog(after);
   const same = (x: readonly string[], y: readonly string[]) =>
     x.length === y.length && x.every((v, i) => v === y[i]);
-  const rowsOf = (l: typeof b, n: readonly string[]) =>
-    n.filter((_, i) => l[i]?.row);
-  const bRows = rowsOf(b, bn);
-  if (!same(rowsOf(a, an).slice(0, bRows.length), bRows))
+  if (!same(a.rows.slice(0, b.rows.length), b.rows))
     return "edits or removes a row";
 
-  const last = b.findLastIndex((line) => line.row);
-  if (last === -1)
-    return same(an, bn) ? undefined : "changes text outside the table";
-  const end = last + 1;
-  const added = a.length - b.length;
+  if (same(a.content, b.content)) return undefined; // Table realignment.
+  if (a.last === undefined || b.last === undefined)
+    return "changes text outside the table";
+  const end = b.last.end;
+  const added = a.last.end - end;
   if (
-    added < 0 ||
-    !same(an.slice(0, end), bn.slice(0, end)) ||
-    !same(an.slice(end + added), bn.slice(end))
+    added <= 0 ||
+    a.last.start !== b.last.start ||
+    !same(a.content.slice(0, end), b.content.slice(0, end)) ||
+    !same(a.content.slice(a.last.end), b.content.slice(end))
   )
     return "changes text outside the table";
 
-  let header = last;
-  while (header > 0 && b[header - 1]?.row) header--;
-  const madeBy = cells(b[header]?.text ?? "").findIndex(
-    (c) => authorText(c.replace(/\*/g, "")) === "made by",
+  const madeBy = b.last.rows[0]?.cells.findIndex(
+    (cell) => authorText(cell) === "made by",
   );
-  for (const row of a.slice(end, end + added)) {
-    if (!row.row) return "changes text outside the table";
-    const c = cells(row.text);
-    if (c.some((x) => /\breplaces:/i.test(x)))
+  const appended = a.last.rows.filter(({ line }) => line > end);
+  if (appended.length !== added) return "changes text outside the table";
+  for (const { cells } of appended) {
+    if (cells.some((cell) => /\breplaces:/i.test(cell)))
       return "adds a row that replaces another";
-    if (madeBy === -1 || !AGENT.has(authorText(c[madeBy] ?? "")))
+    if (madeBy === undefined || !AGENT.has(authorText(cells[madeBy] ?? "")))
       return "adds a row not made by agent";
   }
   return undefined;

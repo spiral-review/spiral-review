@@ -153,13 +153,13 @@ function parentPrds(
 
 async function committedInstructions(
   snapshot: string,
-  tracked: ReadonlySet<string>,
+  tracked: ReadonlyMap<string, string>,
   config: Pick<Config, "instructions">,
 ): Promise<string> {
   const path = posix.normalize(config.instructions ?? DEFAULT_INSTRUCTIONS);
-  let real: string;
+  let real: Buffer;
   try {
-    real = await realpath(join(snapshot, path));
+    real = await realpath(join(snapshot, path), { encoding: "buffer" });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     if (config.instructions === undefined) return "";
@@ -168,16 +168,53 @@ async function committedInstructions(
       { cause: error },
     );
   }
-  const resolved = relative(snapshot, real).split(sep).join("/");
-  if (!isSnapshotPath(resolved) || !tracked.has(resolved))
+  const resolved = committedFilePath(snapshot, real, tracked);
+  if (resolved === undefined)
     throw new ConfigError(
       `instructions file ${path} must resolve to a committed file in the repo`,
     );
-  return readFile(real, "utf8");
+  return readFile(join(snapshot, resolved), "utf8");
+}
+
+function committedFilePath(
+  snapshot: string,
+  real: Buffer,
+  tracked: ReadonlyMap<string, string>,
+): string | undefined {
+  const path = real.toString();
+  if (!Buffer.from(path).equals(real)) return undefined;
+  const resolved = relative(snapshot, path).split(sep).join("/");
+  const mode = tracked.get(resolved);
+  return isSnapshotPath(resolved) && mode !== undefined && mode !== "120000"
+    ? resolved
+    : undefined;
+}
+
+async function contextEntry(
+  snapshot: string,
+  path: string,
+  mode: string,
+  tracked: ReadonlyMap<string, string>,
+): Promise<string | undefined> {
+  if (mode !== "120000") return `- ${JSON.stringify(path)}`;
+  let real: Buffer;
+  try {
+    real = await realpath(join(snapshot, path), { encoding: "buffer" });
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ELOOP")
+      return undefined;
+    throw error;
+  }
+  const resolved = committedFilePath(snapshot, real, tracked);
+  // The adapter denies reads through symlinks; point it at the committed file.
+  return resolved === undefined
+    ? undefined
+    : `- ${JSON.stringify(resolved)} (from ${JSON.stringify(path)})`;
 }
 
 interface SnapshotBlob {
-  path: string;
+  path: Buffer;
   mode: string;
   oid: string;
   size: number;
@@ -203,9 +240,16 @@ async function writeBlobs(
       contents.toString("ascii", offset, start) !== header ||
       contents[end] !== 0x0a
     )
-      throw new GitError(`cannot read committed blob for ${path}`);
-    const target = join(snapshot, path);
-    await mkdir(dirname(target), { recursive: true });
+      throw new GitError(`cannot read committed blob for ${path.toString()}`);
+    const target =
+      sep === "/"
+        ? Buffer.concat([Buffer.from(`${snapshot}/`), path])
+        : join(snapshot, path.toString());
+    const directory =
+      typeof target === "string"
+        ? dirname(target)
+        : target.subarray(0, target.lastIndexOf(0x2f));
+    await mkdir(directory, { recursive: true });
     const data = contents.subarray(start, end);
     if (mode === "120000") await symlink(data, target);
     else
@@ -222,23 +266,36 @@ async function populateSnapshot(
   snapshot: string,
   head: string,
   git: GitRunner,
-): Promise<Set<string>> {
+): Promise<Map<string, string>> {
   await git(["read-tree", head], snapshot);
-  const entries = (await git(["ls-tree", "-rlz", head], snapshot))
-    .toString()
-    .split("\0")
-    .filter(Boolean);
-  const tracked = new Set<string>();
+  const entries = await git(["ls-tree", "-rlz", head], snapshot);
+  const tracked = new Map<string, string>();
   const batchBytes = 8 * 1024 * 1024;
   let batch: SnapshotBlob[] = [];
   let bytes = 0;
-  for (const entry of entries) {
-    const tab = entry.indexOf("\t");
-    const [mode, type, oid, length] = entry.slice(0, tab).split(/ +/);
-    const path = entry.slice(tab + 1);
+  let offset = 0;
+  while (offset < entries.length) {
+    const end = entries.indexOf(0, offset);
+    const tab = entries.indexOf(0x09, offset);
+    if (end === -1 || tab === -1 || tab >= end)
+      throw new GitError("unexpected committed tree output");
+    const [mode, type, oid, length] = entries
+      .toString("ascii", offset, tab)
+      .split(/ +/);
+    const path = entries.subarray(tab + 1, end);
+    offset = end + 1;
     if (type === "commit") continue; // Submodule contents are not in this tree.
-    if (!mode || type !== "blob" || !oid || !length || !isSnapshotPath(path))
-      throw new GitError(`unexpected committed tree entry: ${path}`);
+    const text = path.toString();
+    const utf8 = Buffer.from(text).equals(path);
+    if (
+      !mode ||
+      type !== "blob" ||
+      !oid ||
+      !length ||
+      !isSnapshotPath(text) ||
+      (sep !== "/" && !utf8)
+    )
+      throw new GitError(`unexpected committed tree entry: ${text}`);
     const size = Number(length);
     if (bytes + size > batchBytes || batch.length >= 1000) {
       await writeBlobs(snapshot, batch, git);
@@ -247,7 +304,7 @@ async function populateSnapshot(
     }
     batch.push({ path, mode, oid, size });
     bytes += size;
-    if (mode !== "120000") tracked.add(path);
+    if (utf8) tracked.set(text, mode);
   }
   await writeBlobs(snapshot, batch, git);
   return tracked;
@@ -287,9 +344,12 @@ export async function withDocsReviewInput<T>(
     try {
       const tracked = await populateSnapshot(snapshot, branch.head, git);
       const parents = parentPrds(branch, selection);
-      const context = [...tracked].filter(
-        (path) => parents.has(path) || matchesAny(path, CONTEXT),
+      const context = await Promise.all(
+        [...tracked]
+          .filter(([path]) => parents.has(path) || matchesAny(path, CONTEXT))
+          .map(([path, mode]) => contextEntry(snapshot, path, mode, tracked)),
       );
+      const contextLines = context.filter((entry) => entry !== undefined);
       const activeLoops = new Set(selection.included.map((f) => f.loop));
       const parts = [
         DOCS_EVIDENCE,
@@ -303,11 +363,9 @@ export async function withDocsReviewInput<T>(
             .map(({ path, reason }) => `- ${JSON.stringify(path)} (${reason})`)
             .join("\n")}`,
         );
-      if (context.length > 0)
+      if (contextLines.length > 0)
         parts.push(
-          `Consult these committed repository files for context:\n${context
-            .map((path) => `- ${JSON.stringify(path)}`)
-            .join("\n")}`,
+          `Consult these committed repository files for context:\n${contextLines.join("\n")}`,
         );
       const instructions = await committedInstructions(
         snapshot,
