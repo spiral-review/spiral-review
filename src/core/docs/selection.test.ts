@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -107,6 +108,34 @@ it("exempts only box checks and appended agent rows from review coverage", () =>
   ).toEqual([{ path: "docs/decisions.md", loop: "strategy" }]);
 });
 
+it("includes checkbox examples and a decision table turned into code", () => {
+  const example = [
+    "# Roadmap",
+    "",
+    "```markdown",
+    "- [ ] Migration pending",
+    "```",
+    "",
+  ].join("\n");
+  const table = "| Decision | Made By |\n| --- | --- |\n| Choice | owner |";
+  const docs = select([
+    {
+      ...file("ROADMAP.md"),
+      before: example,
+      after: example.replace("[ ]", "[x]"),
+    },
+    {
+      ...file("docs/decisions.md"),
+      before: `# Decisions\n\n${table}\n`,
+      after: `# Decisions\n\n    ${table.replaceAll("\n", "\n    ")}\n`,
+    },
+  ]);
+  expect(docs.included).toEqual([
+    { path: "ROADMAP.md", loop: "strategy" },
+    { path: "docs/decisions.md", loop: "feature" },
+  ]);
+});
+
 it("fits whole patches by loop priority using independent UTF-8 byte allowances", () => {
   const files = [
     file("README.md", "r".repeat(12)),
@@ -152,7 +181,14 @@ it("fits whole patches by loop priority using independent UTF-8 byte allowances"
   });
 });
 
-it("builds docs reviewer input with only included lenses and context at the captured head", async () => {
+async function inRepo(
+  run: (
+    repo: string,
+    git: (...args: string[]) => string,
+    write: (path: string, text: string | Buffer) => void,
+    commit: (subject: string) => void,
+  ) => Promise<void>,
+) {
   const repo = mkdtempSync(join(tmpdir(), "spiral-docs-selection-"));
   const git = (...args: string[]) =>
     execFileSync(
@@ -168,7 +204,7 @@ it("builds docs reviewer input with only included lenses and context at the capt
       ],
       { cwd: repo, encoding: "utf8" },
     ).trim();
-  const write = (path: string, text: string) => {
+  const write = (path: string, text: string | Buffer) => {
     mkdirSync(dirname(join(repo, path)), { recursive: true });
     writeFileSync(join(repo, path), text);
   };
@@ -178,6 +214,14 @@ it("builds docs reviewer input with only included lenses and context at the capt
   };
   try {
     git("init", "-qb", "main");
+    await run(repo, git, write, commit);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+it("builds docs reviewer input with only included lenses and context at the captured head", () =>
+  inRepo(async (repo, git, write, commit) => {
     write("AGENTS.md", "Committed agent context\n");
     write("docs/decisions.md", "Committed decisions\n");
     write("docs/prd/002 spec.md", "Committed parent PRD\n");
@@ -269,7 +313,52 @@ it("builds docs reviewer input with only included lenses and context at the capt
       }),
     ).rejects.toBe(failed);
     expect(snapshot && existsSync(snapshot)).toBe(false);
-  } finally {
-    rmSync(repo, { recursive: true, force: true });
-  }
-});
+  }));
+
+it("reads committed instructions through an in-repo directory symlink only", () =>
+  inRepo(async (repo, _git, write, commit) => {
+    write("rules/review.md", "Committed through alias\n");
+    symlinkSync("rules", join(repo, "alias"));
+    symlinkSync(join(repo, "rules"), join(repo, "outside"));
+    commit("base");
+    const branch = await branchDiff(repo, { base: "main" });
+    const config = parseConfig(
+      "instructions = 'alias/review.md'\n[review]\nmodel = 'p/m'",
+    );
+    const docs = select([]);
+    await withDocsReviewInput(repo, branch, docs, config, (input) => {
+      expect(input.instructions).toContain("Committed through alias");
+      return Promise.resolve();
+    });
+    await expect(
+      withDocsReviewInput(
+        repo,
+        branch,
+        docs,
+        { ...config, instructions: "outside/review.md" },
+        () => Promise.reject(new Error("review must not start")),
+      ),
+    ).rejects.toThrow("must resolve to a committed file in the repo");
+  }));
+
+it("gives the reviewer raw committed bytes without checkout filters", () =>
+  inRepo(async (repo, git, write, commit) => {
+    git("config", "filter.local.smudge", "sed s/committed/local/");
+    write(".gitattributes", "source.ts filter=local\n");
+    write("source.ts", 'export const flag = "committed";\n');
+    const bytes = Buffer.from([0x00, 0x0a, 0xff, 0x0a]);
+    write("binary.dat", bytes);
+    commit("base");
+    rmSync(join(repo, "source.ts"));
+    git("checkout-index", "source.ts");
+    expect(readFileSync(join(repo, "source.ts"), "utf8")).toContain('"local"');
+    const branch = await branchDiff(repo, { base: "main" });
+    const config = parseConfig("[review]\nmodel = 'p/m'");
+    await withDocsReviewInput(repo, branch, select([]), config, (input) => {
+      expect(readFileSync(join(input.cwd, "source.ts"), "utf8")).toBe(
+        'export const flag = "committed";\n',
+      );
+      expect(readFileSync(join(input.cwd, "binary.dat"))).toEqual(bytes);
+      return Promise.resolve();
+    });
+  }));

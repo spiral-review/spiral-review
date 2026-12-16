@@ -1,6 +1,8 @@
 // Kind and loop of a diff (PRD-001 and its amendment; development process, "Loop of a path").
 import { matchesGlob } from "node:path";
+import { visit } from "unist-util-visit";
 import type { Config } from "./config.js";
+import { parseMarkdown } from "./docs/markdown.js";
 import type { ChangedFile } from "./git.js";
 
 export const kinds = ["docs", "code", "mixed"] as const;
@@ -195,7 +197,7 @@ function checksBoxesOnly(before: string, after: string): boolean {
   const b = lines(before);
   const a = lines(after);
   if (a.length !== b.length) return false;
-  let checked = 0;
+  const checked = new Set<number>();
   for (const [i, line] of b.entries()) {
     if (line === a[i]) continue;
     if (!BOX.test(line)) return false;
@@ -205,9 +207,14 @@ function checksBoxesOnly(before: string, after: string): boolean {
       next !== line.replace(BOX, "$1[X]")
     )
       return false;
-    checked++;
+    checked.add(i + 1);
   }
-  return checked > 0;
+  if (checked.size === 0) return false;
+  visit(parseMarkdown(before).tree, "listItem", (item) => {
+    if (item.checked === false && item.position)
+      checked.delete(item.position.start.line);
+  });
+  return checked.size === 0;
 }
 
 const isRow = (line: string) => line.trimStart().startsWith("|");
@@ -219,29 +226,45 @@ const cells = (row: string) =>
     .split(/(?<!\\)\|/)
     .map((c) => c.trim().replace(/\s+/g, " "));
 // Rows compared by trimmed cells, separators by alignment only: formatters re-pad whole tables.
-const normalise = (line: string) =>
-  isRow(line)
-    ? cells(line)
-        .map((c) => (/^:?-+:?$/.test(c) ? c.replace(/-+/, "---") : c))
-        .join("|")
-    : line.trimEnd();
+const normaliseRow = (line: string) =>
+  cells(line)
+    .map((c) => (/^:?-+:?$/.test(c) ? c.replace(/-+/, "---") : c))
+    .join("|");
 const AGENT = new Set(["agent", "agent (questionable)"]);
+
+function decisionLogLines(text: string) {
+  const parsed = lines(text).map((text) => ({ text, row: false }));
+  for (const node of parseMarkdown(text).tree.children) {
+    if (node.type !== "table" || !node.position) continue;
+    for (
+      let i = node.position.start.line - 1;
+      i < node.position.end.line;
+      i++
+    ) {
+      const line = parsed[i];
+      if (line && isRow(line.text)) line.row = true;
+    }
+  }
+  return parsed;
+}
 
 /** Why a decision log change is more than appending agent rows; undefined when it isn't. */
 function decisionLogEdit(before: string, after: string): string | undefined {
-  const b = lines(before);
-  const a = lines(after);
+  const b = decisionLogLines(before);
+  const a = decisionLogLines(after);
+  const normalise = (line: (typeof b)[number]) =>
+    line.row ? `|${normaliseRow(line.text)}` : line.text;
   const bn = b.map(normalise);
   const an = a.map(normalise);
   const same = (x: readonly string[], y: readonly string[]) =>
     x.length === y.length && x.every((v, i) => v === y[i]);
-  const rowsOf = (l: readonly string[], n: readonly string[]) =>
-    n.filter((_, i) => isRow(l[i] ?? ""));
+  const rowsOf = (l: typeof b, n: readonly string[]) =>
+    n.filter((_, i) => l[i]?.row);
   const bRows = rowsOf(b, bn);
   if (!same(rowsOf(a, an).slice(0, bRows.length), bRows))
     return "edits or removes a row";
 
-  const last = b.findLastIndex(isRow);
+  const last = b.findLastIndex((line) => line.row);
   if (last === -1)
     return same(an, bn) ? undefined : "changes text outside the table";
   const end = last + 1;
@@ -254,13 +277,13 @@ function decisionLogEdit(before: string, after: string): string | undefined {
     return "changes text outside the table";
 
   let header = last;
-  while (header > 0 && isRow(b[header - 1] ?? "")) header--;
-  const madeBy = cells(b[header] ?? "").findIndex(
+  while (header > 0 && b[header - 1]?.row) header--;
+  const madeBy = cells(b[header]?.text ?? "").findIndex(
     (c) => c.replace(/\*/g, "").trim().toLowerCase() === "made by",
   );
   for (const row of a.slice(end, end + added)) {
-    if (!isRow(row)) return "changes text outside the table";
-    const c = cells(row);
+    if (!row.row) return "changes text outside the table";
+    const c = cells(row.text);
     if (c.some((x) => /\breplaces:/i.test(x)))
       return "adds a row that replaces another";
     if (madeBy === -1 || !AGENT.has((c[madeBy] ?? "").toLowerCase()))

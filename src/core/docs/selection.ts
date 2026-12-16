@@ -1,9 +1,17 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, posix, relative, sep } from "node:path";
+import { dirname, join, posix, relative, sep } from "node:path";
 import { ConfigError, DEFAULT_INSTRUCTIONS, type Config } from "../config.js";
 import { isRepoPath } from "../findings.js";
-import { runGit, type BranchDiff, type GitRunner } from "../git.js";
+import { GitError, runGit, type BranchDiff, type GitRunner } from "../git.js";
 import {
   ADRS,
   DECISION_LOG,
@@ -132,27 +140,104 @@ function parentPrds(
 
 async function committedInstructions(
   snapshot: string,
-  head: string,
   tracked: ReadonlySet<string>,
   config: Pick<Config, "instructions">,
-  git: GitRunner,
 ): Promise<string> {
   const path = posix.normalize(config.instructions ?? DEFAULT_INSTRUCTIONS);
-  if (tracked.has(path)) {
-    const resolved = relative(snapshot, await realpath(join(snapshot, path)))
-      .split(sep)
-      .join("/");
-    if (isRepoPath(resolved) && tracked.has(resolved))
-      return (await git(["show", `${head}:${resolved}`], snapshot)).toString();
+  let real: string;
+  try {
+    real = await realpath(join(snapshot, path));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (config.instructions === undefined) return "";
+    throw new ConfigError(
+      `instructions file ${path} is missing at the reviewed commit`,
+      { cause: error },
+    );
+  }
+  const resolved = relative(snapshot, real).split(sep).join("/");
+  if (!isRepoPath(resolved) || !tracked.has(resolved))
     throw new ConfigError(
       `instructions file ${path} must resolve to a committed file in the repo`,
     );
+  return readFile(real, "utf8");
+}
+
+interface SnapshotBlob {
+  path: string;
+  mode: string;
+  oid: string;
+  size: number;
+}
+
+async function writeBlobs(
+  snapshot: string,
+  blobs: readonly SnapshotBlob[],
+  git: GitRunner,
+): Promise<void> {
+  if (blobs.length === 0) return;
+  const contents = await git(
+    ["cat-file", "--batch"],
+    snapshot,
+    blobs.map((blob) => `${blob.oid}\n`).join(""),
+  );
+  let offset = 0;
+  for (const { path, mode, size, oid } of blobs) {
+    const header = `${oid} blob ${String(size)}\n`;
+    const start = offset + header.length;
+    const end = start + size;
+    if (
+      contents.toString("ascii", offset, start) !== header ||
+      contents[end] !== 0x0a
+    )
+      throw new GitError(`cannot read committed blob for ${path}`);
+    const target = join(snapshot, path);
+    await mkdir(dirname(target), { recursive: true });
+    const data = contents.subarray(start, end);
+    if (mode === "120000") await symlink(data, target);
+    else
+      await writeFile(target, data, {
+        mode: mode === "100755" ? 0o755 : 0o644,
+        flag: "wx",
+      });
+    offset = end + 1;
   }
-  if (config.instructions !== undefined)
-    throw new ConfigError(
-      `instructions file ${path} is missing at the reviewed commit`,
-    );
-  return "";
+}
+
+/** Populate the index for the adapter, then write raw blobs without checkout transformations. */
+async function populateSnapshot(
+  snapshot: string,
+  head: string,
+  git: GitRunner,
+): Promise<Set<string>> {
+  await git(["read-tree", head], snapshot);
+  const entries = (await git(["ls-tree", "-rlz", head], snapshot))
+    .toString()
+    .split("\0")
+    .filter(Boolean);
+  const tracked = new Set<string>();
+  const batchBytes = 8 * 1024 * 1024;
+  let batch: SnapshotBlob[] = [];
+  let bytes = 0;
+  for (const entry of entries) {
+    const tab = entry.indexOf("\t");
+    const [mode, type, oid, length] = entry.slice(0, tab).split(/ +/);
+    const path = entry.slice(tab + 1);
+    if (type === "commit") continue; // Submodule contents are not in this tree.
+    if (!mode || type !== "blob" || !oid || !length || !isRepoPath(path))
+      throw new GitError(`unexpected committed tree entry: ${path}`);
+    const size = Number(length);
+    if (bytes + size > batchBytes || batch.length >= 1000) {
+      await writeBlobs(snapshot, batch, git);
+      batch = [];
+      bytes = 0;
+    }
+    batch.push({ path, mode, oid, size });
+    bytes += size;
+    if (mode !== "120000") tracked.add(path);
+  }
+  await writeBlobs(snapshot, batch, git);
+  return tracked;
 }
 
 type DocsInput = Pick<
@@ -175,16 +260,19 @@ export async function withDocsReviewInput<T>(
   try {
     const snapshot = join(await realpath(temp), "head");
     await git(
-      ["worktree", "add", "--detach", "--", snapshot, branch.head],
+      [
+        "worktree",
+        "add",
+        "--detach",
+        "--no-checkout",
+        "--",
+        snapshot,
+        branch.head,
+      ],
       cwd,
     );
     try {
-      const tracked = new Set(
-        (await git(["ls-tree", "-r", "--name-only", "-z", branch.head], cwd))
-          .toString()
-          .split("\0")
-          .filter(Boolean),
-      );
+      const tracked = await populateSnapshot(snapshot, branch.head, git);
       const parents = parentPrds(branch, selection);
       const context = [...tracked].filter(
         (path) => parents.has(path) || matchesAny(path, CONTEXT),
@@ -210,10 +298,8 @@ export async function withDocsReviewInput<T>(
         );
       const instructions = await committedInstructions(
         snapshot,
-        branch.head,
         tracked,
         config,
-        git,
       );
       if (instructions.trim() !== "")
         parts.push(
