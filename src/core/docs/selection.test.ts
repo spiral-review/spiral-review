@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { expect, it } from "vitest";
 import { parseConfig } from "../config.js";
 import { branchDiff } from "../git.js";
@@ -134,6 +134,62 @@ it("includes checkbox examples and a decision table turned into code", () => {
     { path: "ROADMAP.md", loop: "strategy" },
     { path: "docs/decisions.md", loop: "feature" },
   ]);
+});
+
+it("only exempts numbered chunk boxes in the plan's Execution section", () => {
+  const before = [
+    "# Plan",
+    "",
+    "## Prerequisites",
+    "",
+    "- [ ] Owner approved rollout",
+    "- [ ] C02 — prerequisite with a chunk-like ID",
+    "",
+    "## Execution",
+    "",
+    "- [ ] C01 — ship",
+    "- [ ] Verify rollout",
+    "",
+    "## Amendments",
+    "",
+    "- [ ] C03 — outside Execution",
+    "",
+  ].join("\n");
+  const change = (text: string) => ({
+    ...file("docs/plans/001_plan.md"),
+    before,
+    after: before.replace(`[ ] ${text}`, `[x] ${text}`),
+  });
+  expect(select([change("C01 — ship")]).included).toEqual([]);
+  for (const text of [
+    "Owner approved rollout",
+    "C02 — prerequisite",
+    "Verify rollout",
+    "C03 — outside Execution",
+  ]) {
+    expect(select([change(text)]).included).toEqual([
+      { path: "docs/plans/001_plan.md", loop: "feature" },
+    ]);
+  }
+});
+
+it("includes decision changes to inline code and other cell content", () => {
+  const header = "| Decision | Made By |\n| --- | --- |\n";
+  const row = '| Apply `NAME="a  b"` | owner |\n';
+  const change = (oldRow: string, newRow: string) => ({
+    ...file("docs/decisions.md"),
+    before: header + oldRow,
+    after: header + newRow,
+  });
+  expect(select([change(row, row.replace("a  b", "a b"))]).included).toEqual([
+    { path: "docs/decisions.md", loop: "feature" },
+  ]);
+  expect(
+    select([change("| --- | owner |\n", "| ---- | owner |\n")]).included,
+  ).toEqual([{ path: "docs/decisions.md", loop: "feature" }]);
+  expect(
+    select([change(row, row.replace("| Apply", "|   Apply"))]).included,
+  ).toEqual([]);
 });
 
 it("fits whole patches by loop priority using independent UTF-8 byte allowances", () => {
@@ -359,6 +415,32 @@ it("gives the reviewer raw committed bytes without checkout filters", () =>
         'export const flag = "committed";\n',
       );
       expect(readFileSync(join(input.cwd, "binary.dat"))).toEqual(bytes);
+      return Promise.resolve();
+    });
+  }));
+
+it("materializes unchanged paths using the host filesystem's separators", () =>
+  inRepo(async (repo, git, write, commit) => {
+    const paths =
+      sep === "/" ? ["C:notes.txt", "nested/..\\notes.txt"] : ["notes.txt"];
+    for (const path of paths) write(path, `base ${path}\n`);
+    commit("base");
+    git("switch", "-qc", "feature");
+    write("STRATEGY.md", "# Strategy\n");
+    commit("add strategy");
+    const branch = await branchDiff(repo, { base: "main" });
+    const config = parseConfig("[review]\nmodel = 'p/m'");
+    const docs = selectDocs(
+      branch.files,
+      kindAndLoop(branch.files, config.tiers).files,
+      config,
+    );
+    await withDocsReviewInput(repo, branch, docs, config, (input) => {
+      expect(input.instructions).toContain("## Strategy lens");
+      for (const path of paths)
+        expect(readFileSync(join(input.cwd, path), "utf8")).toBe(
+          `base ${path}\n`,
+        );
       return Promise.resolve();
     });
   }));

@@ -1,5 +1,6 @@
 // Kind and loop of a diff (PRD-001 and its amendment; development process, "Loop of a path").
 import { matchesGlob } from "node:path";
+import type { ListItem } from "mdast";
 import { visit } from "unist-util-visit";
 import type { Config } from "./config.js";
 import { parseMarkdown } from "./docs/markdown.js";
@@ -158,7 +159,7 @@ function fileLoop(
   const boxOnly =
     text !== undefined &&
     (only(PLANS) || only(ROADMAP)) &&
-    checksBoxesOnly(text.before, text.after);
+    checksBoxesOnly(text.before, text.after, only(PLANS));
   if (boxOnly)
     return {
       loop: "execution",
@@ -191,9 +192,14 @@ function fileLoop(
 
 const lines = (text: string) => text.split(/\r?\n/);
 const BOX = /^(\s*(?:[-*+]|\d+[.)])\s+)\[ \]/;
+const CHUNK_BOX = /^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s+C\d+\b/;
 
 /** True when `after` is `before` with one or more `[ ]` boxes checked and nothing else changed. */
-function checksBoxesOnly(before: string, after: string): boolean {
+function checksBoxesOnly(
+  before: string,
+  after: string,
+  plan: boolean,
+): boolean {
   const b = lines(before);
   const a = lines(after);
   if (a.length !== b.length) return false;
@@ -210,30 +216,53 @@ function checksBoxesOnly(before: string, after: string): boolean {
     checked.add(i + 1);
   }
   if (checked.size === 0) return false;
-  visit(parseMarkdown(before).tree, "listItem", (item) => {
-    if (item.checked === false && item.position)
-      checked.delete(item.position.start.line);
-  });
+  const markdown = parseMarkdown(before);
+  const checkTask = (item: ListItem) => {
+    if (item.checked !== false || !item.position) return;
+    const line = item.position.start.line;
+    if (!plan || CHUNK_BOX.test(b[line - 1] ?? "")) checked.delete(line);
+  };
+  if (plan) {
+    const executionHeadings = new Set(
+      markdown.headings
+        .filter((h) => h.depth === 2 && h.text.toLowerCase() === "execution")
+        .map((h) => h.line),
+    );
+    const nodes = markdown.tree.children;
+    const execution = nodes.findIndex(
+      (node) =>
+        node.type === "heading" &&
+        executionHeadings.has(node.position?.start.line ?? 0),
+    );
+    // Older plans can list numbered chunks without an Execution section.
+    for (const node of nodes.slice(execution + 1)) {
+      if (execution !== -1 && node.type === "heading" && node.depth <= 2) break;
+      if (node.type === "list") node.children.forEach(checkTask);
+    }
+  } else {
+    visit(markdown.tree, "listItem", checkTask);
+  }
   return checked.size === 0;
 }
 
 const isRow = (line: string) => line.trimStart().startsWith("|");
+const trimPadding = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, "");
 const cells = (row: string) =>
-  row
-    .trim()
+  trimPadding(row)
     .replace(/^\|/, "")
     .replace(/(?<!\\)\|$/, "")
     .split(/(?<!\\)\|/)
-    .map((c) => c.trim().replace(/\s+/g, " "));
-// Rows compared by trimmed cells, separators by alignment only: formatters re-pad whole tables.
-const normaliseRow = (line: string) =>
-  cells(line)
-    .map((c) => (/^:?-+:?$/.test(c) ? c.replace(/-+/, "---") : c))
-    .join("|");
+    .map(trimPadding);
 const AGENT = new Set(["agent", "agent (questionable)"]);
+const authorText = (text: string) =>
+  text.trim().replace(/\s+/g, " ").toLowerCase();
 
 function decisionLogLines(text: string) {
-  const parsed = lines(text).map((text) => ({ text, row: false }));
+  const parsed = lines(text).map((text) => ({
+    text,
+    row: false,
+    delimiter: false,
+  }));
   for (const node of parseMarkdown(text).tree.children) {
     if (node.type !== "table" || !node.position) continue;
     for (
@@ -242,7 +271,10 @@ function decisionLogLines(text: string) {
       i++
     ) {
       const line = parsed[i];
-      if (line && isRow(line.text)) line.row = true;
+      if (line && isRow(line.text)) {
+        line.row = true;
+        line.delimiter = i === node.position.start.line;
+      }
     }
   }
   return parsed;
@@ -252,8 +284,15 @@ function decisionLogLines(text: string) {
 function decisionLogEdit(before: string, after: string): string | undefined {
   const b = decisionLogLines(before);
   const a = decisionLogLines(after);
-  const normalise = (line: (typeof b)[number]) =>
-    line.row ? `|${normaliseRow(line.text)}` : line.text;
+  const normalise = (line: (typeof b)[number]) => {
+    if (!line.row) return JSON.stringify(line.text);
+    const content = cells(line.text);
+    return JSON.stringify(
+      line.delimiter
+        ? content.map((cell) => cell.replace(/-+/, "---"))
+        : content,
+    );
+  };
   const bn = b.map(normalise);
   const an = a.map(normalise);
   const same = (x: readonly string[], y: readonly string[]) =>
@@ -279,14 +318,14 @@ function decisionLogEdit(before: string, after: string): string | undefined {
   let header = last;
   while (header > 0 && b[header - 1]?.row) header--;
   const madeBy = cells(b[header]?.text ?? "").findIndex(
-    (c) => c.replace(/\*/g, "").trim().toLowerCase() === "made by",
+    (c) => authorText(c.replace(/\*/g, "")) === "made by",
   );
   for (const row of a.slice(end, end + added)) {
     if (!row.row) return "changes text outside the table";
     const c = cells(row.text);
     if (c.some((x) => /\breplaces:/i.test(x)))
       return "adds a row that replaces another";
-    if (madeBy === -1 || !AGENT.has((c[madeBy] ?? "").toLowerCase()))
+    if (madeBy === -1 || !AGENT.has(authorText(c[madeBy] ?? "")))
       return "adds a row not made by agent";
   }
   return undefined;

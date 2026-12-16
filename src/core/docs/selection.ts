@@ -105,6 +105,19 @@ const CONTEXT = [
   "**/STRATEGY.md",
 ];
 
+/** Git tree paths use slashes. Backslashes and colons also affect path resolution on Windows. */
+function isSnapshotPath(path: string): boolean {
+  return (
+    (sep === "/" || !/[:\\]/.test(path)) &&
+    path
+      .split("/")
+      .every(
+        (part) =>
+          part !== "" && part !== "." && part !== ".." && !part.includes("\0"),
+      )
+  );
+}
+
 function parentPrds(
   branch: Pick<BranchDiff, "files">,
   selection: DocsSelection,
@@ -156,7 +169,7 @@ async function committedInstructions(
     );
   }
   const resolved = relative(snapshot, real).split(sep).join("/");
-  if (!isRepoPath(resolved) || !tracked.has(resolved))
+  if (!isSnapshotPath(resolved) || !tracked.has(resolved))
     throw new ConfigError(
       `instructions file ${path} must resolve to a committed file in the repo`,
     );
@@ -224,7 +237,7 @@ async function populateSnapshot(
     const [mode, type, oid, length] = entry.slice(0, tab).split(/ +/);
     const path = entry.slice(tab + 1);
     if (type === "commit") continue; // Submodule contents are not in this tree.
-    if (!mode || type !== "blob" || !oid || !length || !isRepoPath(path))
+    if (!mode || type !== "blob" || !oid || !length || !isSnapshotPath(path))
       throw new GitError(`unexpected committed tree entry: ${path}`);
     const size = Number(length);
     if (bytes + size > batchBytes || batch.length >= 1000) {
