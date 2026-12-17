@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { raw } from "hast-util-raw";
 import { Parser } from "htmlparser2";
-import type { Nodes, Root } from "mdast";
+import type { Code, Nodes, Root } from "mdast";
 import { visit } from "unist-util-visit";
 import { CONFIG_FILE, parseDocsConfig, type DocsCheckName } from "../config.js";
 import {
@@ -409,16 +409,27 @@ function immutableEdit(
   )
     return { side: "head", line: lineAt(h, offset) };
 
-  const preformatted = preformattedText(head);
-  const shapeEdit = changedStructure(
-    base.tree,
-    head.tree,
+  const shapeEdit = changedStructure(base.tree, head.tree, {
     boundary,
-    preformatted,
-  );
+    base: structureSnapshot(base, before),
+    head: structureSnapshot(head, after),
+  });
   if (shapeEdit) {
     if (shapeEdit.side === "base") return shapeEdit;
-    const { line, endLine = line, baseLine, baseEndLine } = shapeEdit;
+    const { line, endLine = line, baseLine, baseEndLine, payload } = shapeEdit;
+    if (payload) {
+      if (
+        payload.head !== undefined &&
+        payload.head <= boundary &&
+        changedLineInRange(file.diff, "head", payload.head, payload.head)
+      )
+        return { side: "head", line: payload.head };
+      if (
+        payload.base !== undefined &&
+        changedLineInRange(file.diff, "base", payload.base, payload.base)
+      )
+        return { side: "base", line: payload.base };
+    }
     const end = Math.min(endLine, boundary);
     const hardBreak = changedHardBreak(
       file.diff,
@@ -571,17 +582,57 @@ const literalHtml = new Set([
 const collapseWhitespace = (text: string) => text.replace(/[ \t\r\n]+/g, " ");
 const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, "\n");
 
-/** Inline HTML tags can enclose separate Markdown text nodes. */
-function preformattedText(doc: ReturnType<typeof parseMarkdown>): Set<number> {
-  const offsets = new Set<number>();
+/** Match literal Markdown text and discarded initial newlines to the rendered tree. */
+function structureSnapshot(
+  doc: ReturnType<typeof parseMarkdown>,
+  source: string,
+): StructureSnapshot {
+  const literal = new Set<number>();
+  const openers = new Map<number, RenderedElement>();
   visit(doc.rendered, "element", (node) => {
     if (!literalHtml.has(node.tagName)) return;
+    const { start } = node.position ?? {};
+    const offset = start?.offset;
+    if (
+      offset !== undefined &&
+      (node.tagName === "pre" || node.tagName === "listing")
+    )
+      openers.set(offset, node);
     visit(node, "text", (text) => {
-      const offset = text.position?.start.offset;
-      if (offset !== undefined) offsets.add(offset);
+      const { start } = text.position ?? {};
+      const offset = start?.offset;
+      if (offset !== undefined) literal.add(offset);
     });
   });
-  return offsets;
+  const discardedNewlines = new Set<number>();
+  visit(doc.tree, "text", (node, index, parent) => {
+    const value = normalizeLineEndings(node.value);
+    if (!value.startsWith("\n") || !node.position || !parent || !index) return;
+    const { start, end } = node.position;
+    const previous = parent.children[index - 1];
+    if (
+      start.offset === undefined ||
+      end.offset === undefined ||
+      previous?.type !== "html" ||
+      previous.position?.end.offset !== start.offset
+    )
+      return;
+    const rendered = openers.get(previous.position.start.offset ?? -1);
+    if (!rendered) return;
+    const first = rendered.children.at(0);
+    const { start: firstStart, end: firstEnd } = first?.position ?? {};
+    // The entire node may disappear, or the renderer may drop only its first
+    // character. Verify its position so merged text is not mistaken for it.
+    const discarded =
+      value === "\n"
+        ? !first || (firstStart?.offset ?? -1) >= end.offset
+        : first?.type === "text" &&
+          firstStart?.offset === start.offset &&
+          firstEnd?.offset === end.offset &&
+          normalizeLineEndings(first.value) === value.slice(1);
+    if (discarded) discardedNewlines.add(start.offset);
+  });
+  return { source, literal, discardedNewlines };
 }
 
 /** The rendered document retains literal nesting even across Markdown blocks. */
@@ -753,7 +804,34 @@ function originalLines(value: string, extraLines: number): string {
 
 type StructureEdit =
   | (LineEvidence & { side: "base" })
-  | (LineEvidence & { side: "head"; baseLine: number; baseEndLine: number });
+  | (LineEvidence & {
+      side: "head";
+      baseLine: number;
+      baseEndLine: number;
+      payload?: Record<Snapshot, number | undefined>;
+    });
+
+interface StructureSnapshot {
+  source: string;
+  literal: ReadonlySet<number>;
+  discardedNewlines: ReadonlySet<number>;
+}
+
+interface StructureContext {
+  boundary: number;
+  base: StructureSnapshot;
+  head: StructureSnapshot;
+}
+
+function codePayloadLine(node: Code, source: string, index: number) {
+  const start = node.position?.start;
+  if (start?.offset === undefined) return;
+  // Fenced nodes start at the fence. Indented code starts at its indentation.
+  const fenced =
+    source.startsWith("```", start.offset) ||
+    source.startsWith("~~~", start.offset);
+  return start.line + Number(fenced) + index;
+}
 
 /** A blank line can split a raw HTML block in Markdown without splitting its HTML. */
 function joinAdjacentHtml(children: readonly Nodes[]): Nodes[] {
@@ -780,12 +858,24 @@ function joinAdjacentHtml(children: readonly Nodes[]): Nodes[] {
   return joined;
 }
 
+function structureChildren(
+  children: readonly Nodes[],
+  snapshot: StructureSnapshot,
+) {
+  return joinAdjacentHtml(children).filter(
+    (node) =>
+      node.type !== "text" ||
+      normalizeLineEndings(node.value) !== "\n" ||
+      !snapshot.discardedNewlines.has(node.position?.start.offset ?? -1),
+  );
+}
+
 function changedStructure(
   base: Nodes,
   head: Nodes,
-  boundary: number,
-  preformatted: ReadonlySet<number>,
+  context: StructureContext,
 ): StructureEdit | undefined {
+  const { boundary } = context;
   const oldFields = { ...base };
   const newFields = { ...head };
   const headLine = head.position?.start.line ?? 1;
@@ -823,11 +913,20 @@ function changedStructure(
   if (base.type === "text" && head.type === "text") {
     // An appended soft line can extend the last paragraph without editing it.
     const original = originalLines(head.value, extraLines);
-    const offset = head.position?.start.offset;
-    if (offset !== undefined && preformatted.has(offset))
-      return normalizeLineEndings(base.value) === normalizeLineEndings(original)
+    const oldOffset = base.position?.start.offset ?? -1;
+    const newOffset = head.position?.start.offset ?? -1;
+    if (
+      context.base.literal.has(oldOffset) ||
+      context.head.literal.has(newOffset)
+    ) {
+      const old = normalizeLineEndings(base.value);
+      const next = normalizeLineEndings(original);
+      return old.slice(
+        Number(context.base.discardedNewlines.has(oldOffset)),
+      ) === next.slice(Number(context.head.discardedNewlines.has(newOffset)))
         ? undefined
         : edit;
+    }
     return collapseWhitespace(base.value) === collapseWhitespace(original)
       ? undefined
       : edit;
@@ -836,12 +935,12 @@ function changedStructure(
     const { children: baseChildren, ...oldProps } = oldFields;
     const { children: headChildren, ...newProps } = newFields;
     if (!isDeepStrictEqual(oldProps, newProps)) return edit;
-    const oldChildren = joinAdjacentHtml(baseChildren);
-    const newChildren = joinAdjacentHtml(headChildren);
+    const oldChildren = structureChildren(baseChildren, context.base);
+    const newChildren = structureChildren(headChildren, context.head);
     for (const [index, child] of oldChildren.entries()) {
       const next = newChildren[index];
       if (!next) return { side: "base", line: child.position?.start.line ?? 1 };
-      const change = changedStructure(child, next, boundary, preformatted);
+      const change = changedStructure(child, next, context);
       if (change) return change;
     }
     const extra = newChildren[oldChildren.length];
@@ -852,7 +951,7 @@ function changedStructure(
       if (
         extra.type === "text" &&
         end.line > boundary &&
-        !preformatted.has(start.offset ?? -1) &&
+        !context.head.literal.has(start.offset ?? -1) &&
         /^[ \t\r\n]*$/.test(originalLines(extra.value, end.line - boundary))
       )
         return;
@@ -861,13 +960,28 @@ function changedStructure(
     return;
   }
   // The parser preserves code line endings, but rendered code normalizes them.
-  if (oldFields.type === "code" && newFields.type === "code") {
-    oldFields.value = normalizeLineEndings(oldFields.value);
-    newFields.value = normalizeLineEndings(newFields.value);
+  if (base.type === "code" && head.type === "code") {
     // The renderer uses the language and code, but does not render metadata.
     // The compact source comparison still checks its non-whitespace content.
-    delete oldFields.meta;
-    delete newFields.meta;
+    if (base.lang !== head.lang) return { ...edit, endLine: headLine };
+    const old = normalizeLineEndings(base.value).split("\n");
+    const next = normalizeLineEndings(head.value).split("\n");
+    const index = old.findIndex((line, at) => line !== next[at]);
+    if (index === -1 && old.length === next.length) return;
+    const changed = index === -1 ? old.length : index;
+    return {
+      ...edit,
+      payload: {
+        base:
+          changed < old.length
+            ? codePayloadLine(base, context.base.source, changed)
+            : undefined,
+        head:
+          changed < next.length
+            ? codePayloadLine(head, context.head.source, changed)
+            : undefined,
+      },
+    };
   }
   if (!isDeepStrictEqual(oldFields, newFields)) return edit;
 }

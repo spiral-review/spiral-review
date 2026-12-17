@@ -277,6 +277,55 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it("allows the discarded newline after an inline pre and guards other whitespace", async () => {
+    const changed = "docs/prd/002_changed.md";
+    const internal = "docs/prd/003_internal.md";
+    const reverse = "docs/prd/004_reverse.md";
+    const secondNewline = "docs/prd/005_second_newline.md";
+    const original = "Example: <pre>Keep  this.</pre>\n";
+    const nextLine = original.replace("<pre>", "<pre>\n");
+    const internalLine = original.replace("  ", "\n");
+    commit({
+      [prd]: original,
+      [changed]: original,
+      [internal]: original,
+      [reverse]: nextLine,
+      [secondNewline]: nextLine,
+    });
+    commit({
+      [prd]: nextLine,
+      [changed]: nextLine.replace("Keep  this", "Keep this"),
+      [internal]: internalLine,
+      [reverse]: original,
+      [secondNewline]: nextLine.replace("<pre>\n", "<pre>\n\n"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: changed, blocking: true },
+      { file: internal, blocking: true },
+      { file: secondNewline, blocking: true },
+    ]);
+  });
+
+  it("allows a standalone discarded newline before inline markup or a pre closer", async () => {
+    const empty = "docs/prd/002_empty.md";
+    const retained = "docs/prd/003_retained.md";
+    const markup = "Example: <pre>**Keep**</pre>\n";
+    const comment = "Example: <pre><!-- marker -->**Keep**</pre>\n";
+    commit({
+      [prd]: markup,
+      [empty]: "Example: <pre></pre>\n",
+      [retained]: comment,
+    });
+    commit({
+      [prd]: markup.replace("<pre>", "<pre>\n"),
+      [empty]: "Example: <pre>\n</pre>\n",
+      [retained]: comment.replace("-->", "-->\n"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: retained, blocking: true },
+    ]);
+  });
+
   it("allows adjacent HTML block appends but rejects closing an existing comment", async () => {
     const comment = "docs/prd/002_comment.md";
     commit({
@@ -374,6 +423,25 @@ describe("immutable-doc", () => {
     expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
       { file: changed, blocking: true },
       { file: metadata, blocking: true },
+    ]);
+  });
+
+  it("quotes edited and removed code lines after harmless fence metadata realignment", async () => {
+    const removed = "docs/prd/002_removed.md";
+    const original = "```ts highlight  one\nconst example =  1;\n```\n";
+    const withBlank = original.replace("```\n", "\nconst next = 2;\n```\n");
+    commit({ [prd]: original, [removed]: withBlank });
+    commit({
+      [prd]: original
+        .replace("highlight  one", "highlight one")
+        .replace("=  1", "= 1"),
+      [removed]: withBlank
+        .replace("highlight  one", "highlight one")
+        .replace("\n\n", "\n"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: prd, line: 2, quote: "const example = 1;", blocking: true },
+      { file: removed, line: 0, quote: "", blocking: true },
     ]);
   });
 
