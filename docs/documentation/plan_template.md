@@ -99,25 +99,25 @@ Sections marked **[Required]** must always be included. Sections marked **[If Ap
 
 ## Implementation [Required]
 
-[Describe the business logic, domain concepts, and architectural intent at a high level. List the files to create or modify so the structural footprint is clear, but don't describe their content — that's what the code review is for.]
+[Describe the business logic, domain concepts, and architectural intent at a high level. List the files to create or modify so the structural footprint is clear, but don't describe their content — that's what the code review is for. With more than one chunk, the Chunk column names the chunks that touch each file (see [Execution Chunks](#execution-chunks)).]
 
 ### Files to Create [If Applicable]
 
-| File Path             | Purpose            |
-| --------------------- | ------------------ |
-| `src/path/NewFile.cs` | [One-line purpose] |
+| File Path             | Purpose            | Chunk |
+| --------------------- | ------------------ | ----- |
+| `src/path/NewFile.cs` | [One-line purpose] | C01   |
 
 ### Files to Modify [If Applicable]
 
-| File Path                  | Why               |
-| -------------------------- | ----------------- |
-| `src/path/ExistingFile.cs` | [One-line reason] |
+| File Path                  | Why               | Chunk    |
+| -------------------------- | ----------------- | -------- |
+| `src/path/ExistingFile.cs` | [One-line reason] | C01, C02 |
 
 ### Files to Delete [If Applicable]
 
-| File Path             | Reason            |
-| --------------------- | ----------------- |
-| `src/path/OldFile.cs` | [One-line reason] |
+| File Path             | Reason            | Chunk |
+| --------------------- | ----------------- | ----- |
+| `src/path/OldFile.cs` | [One-line reason] | C02   |
 
 ### API Changes [If Applicable]
 
@@ -164,7 +164,9 @@ Gate: `[gate command from AGENTS.md]`
 - Each chunk has an `Accept:` command. A chunk is checked only when that command and the gate pass, with the real output in the commit or PR (see [Gate and Definition of Done](./README.md#gate-and-definition-of-done)).
 - An `Accept:` command fails before the chunk and passes after it, where the agent works: it is how the agent knows it is done, and a command that already passes proves nothing. When nothing there can prove the outcome, an earlier chunk builds the means (a test runner, a fixture, a fake). What only the owner can check goes in an `Owner check:` line saying what to look at; the agent doesn't merge that chunk.
 - A chunk is done in one PR. A chunk that needs others first has a `Depends:` line listing them; without it, it can start at once.
-- Chunks without a dependency path between them must touch disjoint files, shared config, schema and setup included; otherwise add a dependency.
+- In a plan with more than one chunk, every row of the Files tables names in its Chunk column the chunks that touch the file, as IDs separated by commas (`C01, C03`), no ranges. A row may be a directory, ending in `/`, or a glob (git pathspec: `*` within a path segment, `**` across). Chunk lines carry no file list.
+- Chunks without a dependency path between them must touch disjoint files; otherwise add a dependency. The rule is read from the Chunk column, so the tables list shared config, schema, setup, generated files and existing test files a chunk changes too: a file two such chunks list, by path, glob or directory, breaks it. The decision log, the handover, the plan and the roadmap are never rows: every chunk may change them, and their changes merge.
+- A chunk's rows are its expected scope, not a fence: a file it changes outside them is evidence for review, not a block. Tests, the decision log, the handover and generated files are in every chunk's scope.
 - Checking a box is progress tracking, not a change to the plan. Adding, removing or rewording a chunk after merge is an amendment.
 
 ---

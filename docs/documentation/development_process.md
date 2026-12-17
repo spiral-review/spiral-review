@@ -53,6 +53,8 @@ The owner's inbox is `is:open label:needs-human`: every PR whose next move is th
 
 ## Transitions
 
+GitHub is the ledger and the event queue. State is the files on the default branch (plan chunk boxes, `HANDOVER.md`, `ROADMAP.md`, the decision log) and the PRs: branch name, `needs-human` label, comments (`execute-plan`'s lease, `watch-pr`'s round markers), merged or closed. The process's only local state is `~/.config/agentfiles/config.json` (repos, launch command) and the dispatcher's `dispatch.json` (events already launched). The dispatcher polls with `gh` and reacts; sessions are stateless: each reads state from GitHub, does one piece of work, ends in a PR and exits. A stop for the owner leaves a trace on GitHub ([Owner attention](#owner-attention)).
+
 Each event starts the next session. `agentfiles dispatch` (the dispatcher) starts those marked dispatched; the owner starts the others, and the session for an event without a row (e.g. a handover-only PR outside a plan's chunks).
 
 | Event                                                                                                                     | Next session                                                              | Dispatched |
