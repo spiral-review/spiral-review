@@ -120,23 +120,40 @@ export const runGit: GitRunner = (
     proc.stdin.end(input);
   });
 
-/** Run Git against the repository discovered from cwd, without the caller's repository overrides. */
+/** Discover the repository and index from cwd while keeping the caller's replacement-ref policy. */
 export async function gitForWorktree(
   cwd: string,
   git: GitRunner = runGit,
 ): Promise<GitRunner> {
-  const localVars = new Set(
-    (await git(["rev-parse", "--local-env-vars"], cwd))
-      .toString()
-      .trim()
-      .split(/\r?\n/),
-  );
+  const environment = { ...process.env };
+  // Only `git config` would consult this file; object reads use the normal config stack.
+  delete environment.GIT_CONFIG;
+  const [local, replaceRefs] = await Promise.all([
+    git(["rev-parse", "--local-env-vars"], cwd),
+    git(
+      [
+        "config",
+        "--type=bool",
+        "--default=true",
+        "--get",
+        "core.useReplaceRefs",
+      ],
+      cwd,
+      undefined,
+      environment,
+    ),
+  ]);
+  const localVars = new Set(local.toString().trim().split(/\r?\n/));
+  localVars.delete("GIT_NO_REPLACE_OBJECTS");
+  localVars.delete("GIT_REPLACE_REF_BASE");
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(
+    Object.entries(environment).filter(
       ([key]) => !localVars.has(key.toUpperCase()),
     ),
   );
-  return (args, directory, input) => git(args, directory, input, env);
+  const config = `core.useReplaceRefs=${replaceRefs.toString().trim()}`;
+  return (args, directory, input) =>
+    git(["-c", config, ...args], directory, input, env);
 }
 
 const text = async (git: GitRunner, cwd: string, ...args: string[]) =>

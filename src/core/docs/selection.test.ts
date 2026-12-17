@@ -510,6 +510,66 @@ it("keeps the caller's alternate index intact and uses the snapshot index", () =
     }
   }));
 
+it.each([
+  {
+    name: "replacement objects disabled by the environment",
+    env: { GIT_NO_REPLACE_OBJECTS: "1" },
+    replaceBase: "refs/replace/",
+    expected: "Captured context",
+  },
+  {
+    name: "replacement objects disabled by command config",
+    env: {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.useReplaceRefs",
+      GIT_CONFIG_VALUE_0: "false",
+    },
+    replaceBase: "refs/replace/",
+    expected: "Captured context",
+  },
+  {
+    name: "replacement objects in a custom namespace",
+    env: { GIT_REPLACE_REF_BASE: "refs/review-replacements/" },
+    replaceBase: "refs/review-replacements/",
+    expected: "Alternate context",
+  },
+])(
+  "matches the patch and snapshot with $name",
+  ({ env, replaceBase, expected }) =>
+    inRepo(async (repo, git, write, commit) => {
+      write("AGENTS.md", "Base context\n");
+      commit("base");
+      git("switch", "-qc", "alternate");
+      write("AGENTS.md", "Alternate context\n");
+      commit("alternate");
+      const alternate = git("rev-parse", "HEAD");
+      git("switch", "-qc", "feature", "main");
+      write("AGENTS.md", "Captured context\n");
+      commit("captured");
+      const head = git("rev-parse", "HEAD");
+      git("update-ref", `${replaceBase}${head}`, alternate);
+      for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+      try {
+        const branch = await branchDiff(repo, { base: "main" });
+        const config = parseConfig("[review]\nmodel = 'p/m'");
+        const docs = selectDocs(
+          branch.files,
+          kindAndLoop(branch.files, config.tiers).files,
+          config,
+        );
+        await withDocsReviewInput(repo, branch, docs, config, (input) => {
+          expect(input.diff).toContain(`+${expected}\n`);
+          expect(readFileSync(join(input.cwd, "AGENTS.md"), "utf8")).toBe(
+            `${expected}\n`,
+          );
+          return Promise.resolve();
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }),
+);
+
 it("points reviewers to the committed target of an AGENTS.md symlink", () =>
   inRepo(async (repo, _git, write, commit) => {
     write("rules/project.md", "Committed agent context\n");
