@@ -457,7 +457,7 @@ const literalHtml = new Set([
   "xmp",
 ]);
 const collapseWhitespace = (text: string) => text.replace(/[ \t\r\n]+/g, " ");
-const htmlLineEndings = (text: string) => text.replace(/\r\n?/g, "\n");
+const normalizeLineEndings = (text: string) => text.replace(/\r\n?/g, "\n");
 
 /** Inline HTML tags can enclose separate Markdown text nodes. */
 function preformattedText(doc: ReturnType<typeof parseMarkdown>): Set<number> {
@@ -574,8 +574,8 @@ function changedStructure(
   if (base.type === "html" && head.type === "html") {
     if (base.value === head.value) return;
     // HTML normalizes CRLF and CR before tokenization, including in <pre>.
-    const old = htmlTokens(htmlLineEndings(base.value));
-    const html = htmlLineEndings(head.value);
+    const old = htmlTokens(normalizeLineEndings(base.value));
+    const html = normalizeLineEndings(head.value);
     const next = htmlTokens(html, originalLines(html, extraLines).length);
     if (
       (extraLines <= 0 || next.complete) &&
@@ -589,7 +589,7 @@ function changedStructure(
     const original = originalLines(head.value, extraLines);
     const offset = head.position?.start.offset;
     if (offset !== undefined && preformatted.has(offset))
-      return htmlLineEndings(base.value) === htmlLineEndings(original)
+      return normalizeLineEndings(base.value) === normalizeLineEndings(original)
         ? undefined
         : edit;
     return collapseWhitespace(base.value) === collapseWhitespace(original)
@@ -610,6 +610,11 @@ function changedStructure(
     if (extra !== undefined && extra <= boundary)
       return { ...edit, line: extra, endLine: extra };
     return;
+  }
+  // The parser preserves code line endings, but rendered code normalizes them.
+  if (oldFields.type === "code" && newFields.type === "code") {
+    oldFields.value = normalizeLineEndings(oldFields.value);
+    newFields.value = normalizeLineEndings(newFields.value);
   }
   if (!isDeepStrictEqual(oldFields, newFields)) return edit;
 }

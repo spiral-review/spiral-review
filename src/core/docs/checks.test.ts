@@ -262,6 +262,21 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it("ignores line ending changes in fenced code but preserves literal spaces", async () => {
+    const changed = "docs/prd/002_changed.md";
+    const doc = "```text\nLine one\nLine  two\n```\n";
+    const crlf = doc.replaceAll("\n", "\r\n");
+    commit({ ".gitattributes": "*.md -text\n", [prd]: doc, [changed]: doc });
+    commit({ [prd]: crlf, [changed]: doc.replace("Line  two", "Line two") });
+    const diff = await snapshots();
+    expect(diff.files).toContainEqual(
+      expect.objectContaining({ path: prd, before: doc, after: crlf }),
+    );
+    expect(runDocsChecks(checkInput(diff))).toMatchObject([
+      { file: changed, line: 3, quote: "Line two", blocking: true },
+    ]);
+  });
+
   it("allows filling or omitting the trailing ADR status without exempting other cells", async () => {
     const doc = "# Decision\n\n| Date | Status |\n| --- | --- |\n";
     const clear = "docs/adr/ADR-002_work.md";
