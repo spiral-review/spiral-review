@@ -4,20 +4,20 @@ Updated: 2026-12-17, Plan 004 C02 review cap
 
 ## Where we are
 
-[Plan 004](plans/004_docs-review.md) C01 (#55) and C05 (#61) are merged. The resumed C02 review reached its cap with two fixes open.
+[Plan 004](plans/004_docs-review.md) C01 (#55) and C05 (#61) are merged. C02 reached the review cap with F15 and F16 open.
 
 ## Prove it
 
 Run: `pnpm install --frozen-lockfile && pnpm check && pnpm build`
-Expect: 471 tests pass, 2 opt-in live tests skip, and the build emits `dist/`. On the C02 branch, the gate passed with 521 tests and the acceptance suite passed all 40.
+Expect on `main`: 471 tests pass, 2 opt-in live tests skip, and the build emits `dist/`. At the reviewed C02 head, 529 gate tests and all 48 acceptance tests passed.
 
 ## Active chunk
 
-C02 — Named immutable-doc check, `feat/plan-004-c02-immutable-doc` at `b5121ca`. F12: markup in an ADR Status cell can redirect an existing heading anchor. F13: removing a blank line between HTML paragraphs can block even when rendering is unchanged.
+C02 — Named immutable-doc check, `feat/plan-004-c02-immutable-doc` at `b991154`. F15: a finding can quote harmless raw HTML formatting instead of the changed code line. F16: whitespace between raw HTML table elements can block even when rendering is unchanged.
 
 ## Next action
 
-Confirm on this handover PR that C02 should resume with F12 and F13, merge it, then run `execute-plan docs/plans/004_docs-review.md`.
+Confirm on this handover PR that C02 should resume with F15 and F16, merge it, then run `execute-plan docs/plans/004_docs-review.md`.
 
 ## Decisions not to reopen
 
@@ -33,7 +33,7 @@ Confirm on this handover PR that C02 should resume with F12 and F13, merge it, t
 
 ## Open questions
 
-- Resume C02 with F12 and F13?
+- Resume C02 with F15 and F16?
 - **Agent decisions to confirm** (decision log, `agent (questionable)` rows of plan 003): notably `pr --create` exits 1 when it opens the PR at the round cap; every blocking `pr --create` run counts as a round, a reused one included; saved gate failures are reused on an unchanged diff; secret files and test-runner config are sensitive paths; this repo's gates are `pnpm check` only.
 - **Subscription terms** (roadmap): whether OpenCode Go and ChatGPT plans allow automated use in CI. Blocks the MVP GitHub Action.
 - **Repo-level config** (roadmap): if decided as leaning, the `[review]` table moves to user-level config. Don't build new code on `review.model` in `.spiral-review.toml`; the classifier is unaffected.
