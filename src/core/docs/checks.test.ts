@@ -251,6 +251,32 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it("preserves whitespace in a raw HTML block enclosed by an earlier inline pre", async () => {
+    const ordinary = "docs/prd/002_ordinary.md";
+    const doc = "Example: <pre>\n\n<div>A   B</div>\n</pre>\n";
+    const outsidePre = doc + "\n<div>C   D</div>\n";
+    commit({ [prd]: doc, [ordinary]: outsidePre });
+    commit({
+      [prd]: doc.replace("A   B", "A B"),
+      [ordinary]: outsidePre.replace("C   D", "C D") + amendment,
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: prd, line: 3, quote: "<div>A B</div>", blocking: true },
+    ]);
+  });
+
+  it("allows the discarded newline after pre but preserves a second newline", async () => {
+    const changed = "docs/prd/002_changed.md";
+    const doc = "<pre>Keep this.</pre>\n";
+    const oneNewline = doc.replace("<pre>", "<pre>\n");
+    const twoNewlines = doc.replace("<pre>", "<pre>\n\n");
+    commit({ [prd]: doc, [changed]: oneNewline });
+    commit({ [prd]: oneNewline, [changed]: twoNewlines });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: changed, line: 2, quote: "", blocking: true },
+    ]);
+  });
+
   it("allows adjacent HTML block appends but rejects closing an existing comment", async () => {
     const comment = "docs/prd/002_comment.md";
     commit({
@@ -506,6 +532,18 @@ describe("immutable-doc", () => {
     commit({ [prd]: doc.replace("Second line", "Second line  ") });
     expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
       { file: prd, line: 2, quote: "Second line  ", blocking: true },
+    ]);
+  });
+
+  it("quotes added and removed hard breaks after earlier harmless whitespace", async () => {
+    const removed = "docs/prd/002_removed.md";
+    const soft = "First\nSecond\nThird\n";
+    const hard = "First \nSecond  \nThird\n";
+    commit({ [prd]: soft, [removed]: hard });
+    commit({ [prd]: hard, [removed]: soft });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: prd, line: 2, quote: "Second  ", blocking: true },
+      { file: removed, line: 0, quote: "Second  ", blocking: true },
     ]);
   });
 

@@ -420,6 +420,15 @@ function immutableEdit(
     if (shapeEdit.side === "base") return shapeEdit;
     const { line, endLine = line, baseLine, baseEndLine } = shapeEdit;
     const end = Math.min(endLine, boundary);
+    const hardBreak = changedHardBreak(
+      file.diff,
+      base.tree,
+      head.tree,
+      b,
+      h,
+      boundary,
+    );
+    if (hardBreak) return hardBreak;
     const added = changedLineInRange(file.diff, "head", line, end);
     if (added !== undefined) return { side: "head", line: added };
     // A deletion can change how untouched head lines parse. Find the removed
@@ -456,12 +465,48 @@ function immutableEdit(
     )
       return { side: "head", line: statusChange.after.edit.line };
   } else {
+    const literalEdit = changedLiteralHtml(file.diff, base, head, boundary);
+    if (literalEdit) return literalEdit;
     // Heading slugs can change even when consecutive spaces render as one.
     for (const [index, heading] of base.headings.entries()) {
       const next = head.headings[index];
       if (next && heading.anchor !== next.anchor)
         return { side: "head", line: next.line };
     }
+  }
+}
+
+/** A hard break can split a text node whose opening line is unrelated to the change. */
+function changedHardBreak(
+  diff: string,
+  base: Root,
+  head: Root,
+  baseLines: readonly string[],
+  headLines: readonly string[],
+  boundary: number,
+): LineEvidence | undefined {
+  const breaks = (tree: Root, lines: readonly string[], lastLine: number) => {
+    let offset = 0;
+    const lineEnds = lines.map((line) => (offset += line.length));
+    const positions = new Map<number, number>();
+    visit(tree, "break", (node) => {
+      const line = node.position?.start.line;
+      if (line === undefined || line > lastLine) return;
+      // The end of the compact line identifies the break even after rewrapping.
+      const end = lineEnds[line - 1];
+      if (end !== undefined) positions.set(end, line);
+    });
+    return positions;
+  };
+  const old = breaks(base, baseLines, baseLines.length);
+  const next = breaks(head, headLines, boundary);
+  for (const [offset, line] of next) {
+    if (!old.has(offset) && changedLineInRange(diff, "head", line, line))
+      return { side: "head", line };
+  }
+  for (const [offset, line] of old) {
+    if (!next.has(offset) && changedLineInRange(diff, "base", line, line))
+      return { side: "base", line };
   }
 }
 
@@ -539,6 +584,42 @@ function preformattedText(doc: ReturnType<typeof parseMarkdown>): Set<number> {
   return offsets;
 }
 
+/** The rendered document retains literal nesting even across Markdown blocks. */
+function changedLiteralHtml(
+  diff: string,
+  base: ReturnType<typeof parseMarkdown>,
+  head: ReturnType<typeof parseMarkdown>,
+  boundary: number,
+): LineEvidence | undefined {
+  const literalElements = (doc: ReturnType<typeof parseMarkdown>) => {
+    const elements: RenderedElement[] = [];
+    visit(doc.rendered, "element", (node) => {
+      if (literalHtml.has(node.tagName)) elements.push(node);
+    });
+    return elements;
+  };
+  const next = literalElements(head);
+  for (const [index, old] of literalElements(base).entries()) {
+    const node = next[index];
+    const position = node?.position;
+    if (!node || !position || position.start.line > boundary) continue;
+    if (preservesHtmlChildren(old.children, node.children, "exact", true))
+      continue;
+    const end = Math.min(position.end.line, boundary);
+    const line = changedLineInRange(diff, "head", position.start.line, end);
+    if (line !== undefined) return { side: "head", line };
+    const removed = changedLineInRange(
+      diff,
+      "base",
+      position.start.line,
+      end,
+      "head",
+    );
+    if (removed !== undefined) return { side: "base", line: removed };
+    return { side: "head", line: position.start.line };
+  }
+}
+
 /** Tokenize through the append, comparing only the original prefix. */
 function htmlTokens(source: string, prefixEnd = source.length) {
   // An inline closing tag can be its own Markdown node, without its opener.
@@ -548,6 +629,7 @@ function htmlTokens(source: string, prefixEnd = source.length) {
   const tokens: unknown[] = [];
   const elements: { name: string; literal: boolean }[] = [];
   let offset = 0;
+  let discardNewlineAt = -1;
   function pushToken(token: unknown, end = parser.endIndex + 1) {
     const start = parser.startIndex;
     if (start < prefixEnd && end <= prefixEnd) {
@@ -562,6 +644,8 @@ function htmlTokens(source: string, prefixEnd = source.length) {
           const selfClosing = source[parser.endIndex - 1] === "/";
           pushToken(["open", name, attributes, selfClosing]);
           elements.push({ name, literal: literalHtml.has(name) });
+          if (name === "pre" || name === "listing")
+            discardNewlineAt = parser.endIndex + 1;
         }
       },
       onclosetag(name, implied) {
@@ -574,10 +658,18 @@ function htmlTokens(source: string, prefixEnd = source.length) {
           pushToken(source.slice(parser.startIndex, parser.endIndex + 1));
       },
       ontext(text) {
+        const skip =
+          discardNewlineAt === parser.startIndex && text.startsWith("\n")
+            ? 1
+            : 0;
         const prefix = text.slice(
-          0,
-          Math.max(0, prefixEnd - parser.startIndex),
+          skip,
+          Math.max(skip, prefixEnd - parser.startIndex),
         );
+        if (prefix === "" && skip === 1 && discardNewlineAt < prefixEnd) {
+          offset = discardNewlineAt + 1;
+          return;
+        }
         pushToken(
           elements.some(({ literal }) => literal)
             ? prefix
@@ -602,6 +694,7 @@ function renderHtmlFragment(value: string) {
 }
 
 type HtmlChildren = ReturnType<typeof parseMarkdown>["rendered"]["children"];
+type RenderedElement = Extract<HtmlChildren[number], { type: "element" }>;
 
 /** An append can add siblings within an existing list or table. */
 function preservesHtmlChildren(
@@ -633,11 +726,16 @@ function preservesHtmlChildren(
           literal || literalHtml.has(node.tagName),
         )
       );
-    if (node.type === "text" && other.type === "text" && !literal)
+    if (node.type === "text" && other.type === "text") {
+      if (literal)
+        return (
+          normalizeLineEndings(node.value) === normalizeLineEndings(other.value)
+        );
       return (
         collapseWhitespace(node.value).replace(/ $/, "") ===
         collapseWhitespace(other.value).replace(/ $/, "")
       );
+    }
     const oldFields = { ...node };
     const newFields = { ...other };
     delete oldFields.position;
