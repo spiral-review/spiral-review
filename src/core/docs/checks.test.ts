@@ -203,6 +203,71 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it("preserves whitespace in Markdown text nested inside inline HTML pre", async () => {
+    const doc = "Example: <pre><b>A   B</b></pre> and C   D.\n";
+    const ordinary = "docs/prd/002_ordinary.md";
+    commit({ [prd]: doc, [ordinary]: doc });
+    commit({
+      [prd]: doc.replace("A   B", "A B"),
+      [ordinary]: doc.replace("C   D", "C D"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      {
+        file: prd,
+        line: 1,
+        quote: doc.replace("A   B", "A B").trimEnd(),
+        blocking: true,
+      },
+    ]);
+  });
+
+  it("allows adjacent HTML block appends but rejects closing an existing comment", async () => {
+    const comment = "docs/prd/002_comment.md";
+    commit({
+      [prd]: "<div>Existing requirement.</div>\n",
+      [comment]: "<!-- Hidden\n",
+    });
+    commit({
+      [prd]: "<div>Existing requirement.</div>\n<div>New guidance.</div>\n",
+      [comment]: "<!-- Hidden\n-->\n",
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: comment, line: 1, quote: "<!-- Hidden", blocking: true },
+    ]);
+  });
+
+  it("allows filling or omitting the trailing ADR status without exempting other cells", async () => {
+    const doc = "# Decision\n\n| Date | Status |\n| --- | --- |\n";
+    const clear = "docs/adr/ADR-002_work.md";
+    const edit = "docs/adr/ADR-003_work.md";
+    const escaped = "docs/adr/ADR-004_work.md";
+    commit({
+      [adr]: doc + "| Today |\n",
+      [clear]: doc + "| Today | Accepted |\n",
+      [edit]: doc + "| Today |\n",
+      [escaped]: doc + "| Today \\|\n",
+    });
+    commit({
+      [adr]: doc + "| Today | Accepted |\n",
+      [clear]: doc + "| Today |\n",
+      [edit]: doc + "| Tomorrow | Accepted |\n",
+      [escaped]: doc + "| Today \\| | Accepted\n",
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: edit, line: 5, quote: "| Tomorrow | Accepted |", blocking: true },
+    ]);
+  });
+
+  it("quotes the removed blank line when its deletion joins two paragraphs", async () => {
+    const first = "First requirement.";
+    const second = "Second requirement.";
+    commit({ [prd]: `${first}\n\n${second}\n` });
+    commit({ [prd]: `${first}\n${second}\n` + amendment });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: prd, line: 0, quote: "", cited: true, blocking: true },
+    ]);
+  });
+
   it("quotes the changed line when whitespace introduces a hard break within a paragraph", async () => {
     const doc = "First line\nSecond line\nThird line\n" + amendment;
     commit({ [prd]: doc });

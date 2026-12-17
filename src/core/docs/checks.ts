@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { Parser } from "htmlparser2";
-import type { ListItem, Nodes, Root, TableCell } from "mdast";
+import type { ListItem, Nodes, Root } from "mdast";
 import { visit } from "unist-util-visit";
 import { CONFIG_FILE, parseDocsConfig, type DocsCheckName } from "../config.js";
 import {
@@ -186,9 +186,10 @@ interface SourceEdit {
   value: string;
 }
 
-function statusCell(
+function normalizeStatus(
   doc: ReturnType<typeof parseMarkdown>,
-): TableCell | undefined {
+  source: string,
+): SourceEdit | undefined {
   // The ADR template places its metadata table directly after the title.
   const table = doc.tree.children.find(
     (node) => node.type !== "heading" || node.depth !== 1,
@@ -197,11 +198,39 @@ function statusCell(
   const parsed = doc.tables.find(
     (candidate) => candidate.line === table.position?.start.line,
   );
-  const column = parsed?.rows[0]?.cells.findIndex(
-    (cell) => cell.toLowerCase() === "status",
-  );
-  if (column !== undefined && column >= 0)
-    return table.children[1]?.children[column];
+  const headers = parsed?.rows[0]?.cells;
+  const column = headers?.findIndex((cell) => cell.toLowerCase() === "status");
+  if (!headers || column === undefined || column < 0) return;
+  const row = table.children[1];
+  if (!row) return;
+  const cell = row.children[column];
+  let start = cell?.position?.start;
+  let end = cell?.position?.end;
+  if (
+    !cell &&
+    column === headers.length - 1 &&
+    column === row.children.length
+  ) {
+    // GFM renders an omitted trailing cell as empty. Reuse an existing
+    // row-ending pipe as the cell separator, without consuming an escaped pipe.
+    end = row.position?.end;
+    if (end?.offset === undefined) return;
+    const lastCell = row.children.at(-1);
+    const contentEnd =
+      lastCell?.children.at(-1)?.position?.end.offset ??
+      lastCell?.position?.start.offset;
+    const closingPipe = /\|[ \t]*$/.exec(source.slice(contentEnd, end.offset));
+    start = { ...end, column: end.column - (closingPipe?.[0].length ?? 0) };
+    row.children.push({ type: "tableCell", children: [] });
+  }
+  if (!start || !end) return;
+  if (cell) cell.children = [];
+  return {
+    line: start.line,
+    startColumn: start.column,
+    endColumn: end.column,
+    value: "|StatusValue|",
+  };
 }
 
 function executionChunks(doc: ReturnType<typeof parseMarkdown>): ListItem[] {
@@ -267,24 +296,11 @@ function immutableEdit(
   const baseEdits: SourceEdit[] = [];
   const headEdits: SourceEdit[] = [];
   if (policy === "adr") {
-    const oldCell = statusCell(base);
-    const newCell = statusCell(head);
-    if (oldCell && newCell) {
-      for (const [cell, edits] of [
-        [oldCell, baseEdits],
-        [newCell, headEdits],
-      ] as const) {
-        const { start, end } = cell.position ?? {};
-        if (start && end) {
-          edits.push({
-            line: start.line,
-            startColumn: start.column,
-            endColumn: end.column,
-            value: "|StatusValue|",
-          });
-          cell.children = [];
-        }
-      }
+    const oldStatus = normalizeStatus(base, before);
+    const newStatus = normalizeStatus(head, after);
+    if (oldStatus && newStatus) {
+      baseEdits.push(oldStatus);
+      headEdits.push(newStatus);
     }
   } else if (policy === "plan") {
     const oldItems = executionChunks(base);
@@ -347,14 +363,24 @@ function immutableEdit(
   )
     return { side: "head", line: lineAt(h, offset) };
 
-  const shapeEdit = changedStructure(base.tree, head.tree, boundary);
+  const preformatted = preformattedText(head);
+  const shapeEdit = changedStructure(
+    base.tree,
+    head.tree,
+    boundary,
+    preformatted,
+  );
   if (shapeEdit) {
     const { side, line, endLine = line } = shapeEdit;
-    const changedLine =
-      side === "head"
-        ? changedLineInRange(file.diff, side, line, Math.min(endLine, boundary))
-        : undefined;
-    return { side, line: changedLine ?? line };
+    if (side === "base") return shapeEdit;
+    const end = Math.min(endLine, boundary);
+    const added = changedLineInRange(file.diff, "head", line, end);
+    if (added !== undefined) return { side: "head", line: added };
+    // A deletion can change how untouched head lines parse. Find the removed
+    // line by its position in that head range, then cite it on the base side.
+    const removed = changedLineInRange(file.diff, "base", line, end, "head");
+    if (removed !== undefined) return { side: "base", line: removed };
+    return { side, line };
   }
 
   // Heading slugs can change even when consecutive spaces render as one.
@@ -393,17 +419,20 @@ function changedLineInRange(
   side: Snapshot,
   start: number,
   end: number,
+  rangeSide = side,
 ): number | undefined {
   const marker = side === "base" ? "-" : "+";
-  let number: number | undefined;
+  let lines: Record<Snapshot, number> | undefined;
   for (const line of diff.split("\n")) {
-    if (line.startsWith("diff --git ")) number = undefined;
+    if (line.startsWith("diff --git ")) lines = undefined;
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
-    if (hunk) number = Number(hunk[side === "base" ? 1 : 2]);
-    else if (number !== undefined) {
-      if (line.startsWith(marker) && number >= start && number <= end)
-        return number;
-      if (line.startsWith(marker) || line.startsWith(" ")) number++;
+    if (hunk) lines = { base: Number(hunk[1]), head: Number(hunk[2]) };
+    else if (lines) {
+      const at = lines[rangeSide];
+      if (line.startsWith(marker) && at >= start && at <= end)
+        return lines[side];
+      if (line.startsWith("-") || line.startsWith(" ")) lines.base++;
+      if (line.startsWith("+") || line.startsWith(" ")) lines.head++;
     }
   }
 }
@@ -422,11 +451,24 @@ const literalHtml = new Set([
 ]);
 const collapseWhitespace = (text: string) => text.replace(/[ \t\r\n]+/g, " ");
 
+/** Inline HTML tags can enclose separate Markdown text nodes. */
+function preformattedText(doc: ReturnType<typeof parseMarkdown>): Set<number> {
+  const offsets = new Set<number>();
+  visit(doc.rendered, "element", (node) => {
+    if (!literalHtml.has(node.tagName)) return;
+    visit(node, "text", (text) => {
+      const offset = text.position?.start.offset;
+      if (offset !== undefined) offsets.add(offset);
+    });
+  });
+  return offsets;
+}
+
 /** Compare HTML tokens preserving attribute values and literal text. */
-function htmlTokens(source: string): unknown[] {
+function htmlTokens(source: string) {
   // An inline closing tag can be its own Markdown node, without its opener.
   const closing = /^<\/([a-z][\w:-]*)[ \t\r\n]*>$/i.exec(source);
-  if (closing) return [["close", closing[1]]];
+  if (closing) return { tokens: [["close", closing[1]]], complete: false };
 
   const tokens: unknown[] = [];
   const elements: { name: string; literal: boolean }[] = [];
@@ -446,7 +488,13 @@ function htmlTokens(source: string): unknown[] {
       },
       onclosetag(name, implied) {
         if (!implied) pushToken(["close", name]);
-        if (elements.at(-1)?.name === name) elements.pop();
+        // An implicit EOF close does not make an HTML prefix complete.
+        if (parser.endIndex < source.length && elements.at(-1)?.name === name)
+          elements.pop();
+      },
+      oncomment() {
+        if (source.slice(parser.endIndex - 2, parser.endIndex + 1) === "-->")
+          pushToken(source.slice(parser.startIndex, parser.endIndex + 1));
       },
       ontext(text) {
         pushToken(
@@ -459,14 +507,23 @@ function htmlTokens(source: string): unknown[] {
     { decodeEntities: false },
   );
   parser.end(source);
-  tokens.push(source.slice(offset));
-  return tokens;
+  const remainder = source.slice(offset);
+  tokens.push(remainder);
+  return { tokens, complete: elements.length === 0 && remainder.trim() === "" };
+}
+
+function originalLines(value: string, extraLines: number): string {
+  if (extraLines <= 0) return value;
+  const endings = [...value.matchAll(/\r\n|\r|\n/g)];
+  const boundary = endings.at(-extraLines)?.index;
+  return boundary === undefined ? "" : value.slice(0, boundary);
 }
 
 function changedStructure(
   base: Nodes,
   head: Nodes,
   boundary: number,
+  preformatted: ReadonlySet<number>,
 ): LineEvidence | undefined {
   const oldFields = { ...base };
   const newFields = { ...head };
@@ -482,22 +539,24 @@ function changedStructure(
     endLine: head.position?.end.line ?? headLine,
   } as const;
   if (base.type !== head.type) return edit;
+  const extraLines = edit.endLine - boundary;
   if (base.type === "html" && head.type === "html") {
-    return base.value === head.value ||
-      isDeepStrictEqual(htmlTokens(base.value), htmlTokens(head.value))
-      ? undefined
-      : edit;
+    if (base.value === head.value) return;
+    const old = htmlTokens(base.value);
+    const next = htmlTokens(originalLines(head.value, extraLines));
+    if (
+      (extraLines <= 0 || (old.complete && next.complete)) &&
+      isDeepStrictEqual(old.tokens, next.tokens)
+    )
+      return;
+    return edit;
   }
   if (base.type === "text" && head.type === "text") {
     // An appended soft line can extend the last paragraph without editing it.
-    const extraLines = Math.max(
-      0,
-      (head.position?.end.line ?? boundary) - boundary,
-    );
-    const original =
-      extraLines === 0
-        ? head.value
-        : head.value.split("\n").slice(0, -extraLines).join("\n");
+    const original = originalLines(head.value, extraLines);
+    const offset = head.position?.start.offset;
+    if (offset !== undefined && preformatted.has(offset))
+      return base.value === original ? undefined : edit;
     return collapseWhitespace(base.value) === collapseWhitespace(original)
       ? undefined
       : edit;
@@ -509,7 +568,7 @@ function changedStructure(
     for (const [index, child] of oldChildren.entries()) {
       const next = newChildren[index];
       if (!next) return { side: "base", line: child.position?.start.line ?? 1 };
-      const change = changedStructure(child, next, boundary);
+      const change = changedStructure(child, next, boundary, preformatted);
       if (change) return change;
     }
     const extra = newChildren[oldChildren.length]?.position?.start.line;

@@ -37,6 +37,7 @@ interface MarkdownLink extends SourceLines {
 
 interface ParsedMarkdown {
   tree: Root;
+  rendered: ReturnType<typeof raw>;
   headings: MarkdownHeading[];
   /** Heading slugs and explicit HTML IDs, mapped to their first source line. */
   anchors: ReadonlyMap<string, number>;
@@ -269,5 +270,5 @@ export function parseMarkdown(source: string): ParsedMarkdown {
     }
   });
 
-  return { tree, headings, anchors, tables, links };
+  return { tree, rendered, headings, anchors, tables, links };
 }
