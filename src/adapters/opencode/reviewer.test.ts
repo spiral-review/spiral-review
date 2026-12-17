@@ -197,7 +197,14 @@ describe("opencode reviewer", () => {
   it("configures a step-capped agent with only built-in plugins", () => {
     expect(serverConfig(5)).toMatchObject({
       plugins: ["-*", "opencode.*"],
-      agents: { [AGENT]: { steps: 5, hidden: true } },
+      agents: {
+        [AGENT]: {
+          steps: 5,
+          hidden: true,
+          system:
+            "You are a reviewer. You only read; you never modify anything.",
+        },
+      },
     });
   });
 

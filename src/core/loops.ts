@@ -1,6 +1,9 @@
 // Kind and loop of a diff (PRD-001 and its amendment; development process, "Loop of a path").
 import { matchesGlob } from "node:path";
+import type { ListItem } from "mdast";
+import { visit } from "unist-util-visit";
 import type { Config } from "./config.js";
+import { parseMarkdown } from "./docs/markdown.js";
 import type { ChangedFile } from "./git.js";
 
 export const kinds = ["docs", "code", "mixed"] as const;
@@ -41,7 +44,8 @@ export const DEFAULT_LOOPS: Readonly<
 export type LoopFile = Pick<
   ChangedFile,
   "path" | "oldPath" | "status" | "before" | "after"
->;
+> &
+  Partial<Pick<ChangedFile, "diff">>;
 
 export interface FileLoop {
   readonly path: string;
@@ -51,6 +55,8 @@ export interface FileLoop {
   readonly loop: Loop;
   /** A modified plan or `ROADMAP.md` whose only change checks boxes. */
   readonly boxOnly: boolean;
+  /** A modified decision log with only agent appends or table realignment. */
+  readonly agentRowsOnly: boolean;
 }
 
 export interface KindAndLoop {
@@ -100,15 +106,14 @@ export function kindAndLoop(
   };
   const reasons: Reason[] = [];
   const results = files.map((file) => {
-    const { loop, boxOnly, reason } = fileLoop(file, loopGlobs);
+    const { reason, ...facts } = fileLoop(file, loopGlobs);
     if (reason !== undefined) reasons.push(rule(reason));
     return {
       path: file.path,
       ...(file.oldPath === undefined ? {} : { oldPath: file.oldPath }),
       status: file.status,
       docs: isDocs(file, docsGlobs),
-      loop,
-      boxOnly,
+      ...facts,
     };
   });
 
@@ -134,7 +139,7 @@ export function kindAndLoop(
 function fileLoop(
   file: LoopFile,
   globs: Record<Exclude<Loop, "execution">, readonly string[]>,
-): { loop: Loop; boxOnly: boolean; reason?: string } {
+): Pick<FileLoop, "loop" | "boxOnly" | "agentRowsOnly"> & { reason?: string } {
   const paths = pathsOf(file);
   const matches = (["strategy", "feature"] as const).flatMap((loop) =>
     globs[loop].flatMap((glob) =>
@@ -144,54 +149,69 @@ function fileLoop(
     ),
   );
   const top = matches[0];
-  if (top === undefined) return { loop: "execution", boxOnly: false };
+  const noExemption = { boxOnly: false, agentRowsOnly: false };
+  if (top === undefined) return { loop: "execution", ...noExemption };
   const only = (glob: string) => matches.every((m) => m.glob === glob);
   const text =
     file.status === "modified" && file.before !== null && file.after !== null
       ? { before: file.before, after: file.after }
       : undefined;
+  // A type change is rendered as a deletion and addition under one file.
+  const modeChanged = /\n(?:old|deleted file|new file) mode [0-7]{6}\n/.test(
+    file.diff ?? "",
+  );
 
   const boxOnly =
     text !== undefined &&
+    !modeChanged &&
     (only(PLANS) || only(ROADMAP)) &&
-    checksBoxesOnly(text.before, text.after);
+    checksBoxesOnly(text.before, text.after, only(PLANS));
   if (boxOnly)
     return {
       loop: "execution",
       boxOnly,
+      agentRowsOnly: false,
       reason: `loop execution: ${file.path} only checks boxes`,
     };
 
   if (text !== undefined && only(DECISION_LOG)) {
-    const edit = decisionLogEdit(text.before, text.after);
+    const edit = modeChanged
+      ? "changes file mode"
+      : decisionLogEdit(text.before, text.after);
     return edit === undefined
       ? {
           loop: "execution",
-          boxOnly,
+          boxOnly: false,
+          agentRowsOnly: true,
           reason: `loop execution: ${file.path} only appends agent rows`,
         }
       : {
           loop: "feature",
-          boxOnly,
+          ...noExemption,
           reason: `loop feature: ${file.path} ${edit}`,
         };
   }
   return {
     loop: top.loop,
-    boxOnly,
+    ...noExemption,
     reason: `loop ${top.loop}: ${top.path} matches ${top.glob}`,
   };
 }
 
 const lines = (text: string) => text.split(/\r?\n/);
 const BOX = /^(\s*(?:[-*+]|\d+[.)])\s+)\[ \]/;
+const CHUNK_BOX = /^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s+C\d+\b/;
 
 /** True when `after` is `before` with one or more `[ ]` boxes checked and nothing else changed. */
-function checksBoxesOnly(before: string, after: string): boolean {
+function checksBoxesOnly(
+  before: string,
+  after: string,
+  plan: boolean,
+): boolean {
   const b = lines(before);
   const a = lines(after);
   if (a.length !== b.length) return false;
-  let checked = 0;
+  const checked = new Set<number>();
   for (const [i, line] of b.entries()) {
     if (line === a[i]) continue;
     if (!BOX.test(line)) return false;
@@ -201,65 +221,114 @@ function checksBoxesOnly(before: string, after: string): boolean {
       next !== line.replace(BOX, "$1[X]")
     )
       return false;
-    checked++;
+    checked.add(i + 1);
   }
-  return checked > 0;
+  if (checked.size === 0) return false;
+  const markdown = parseMarkdown(before);
+  const checkTask = (item: ListItem) => {
+    if (item.checked !== false || !item.position) return;
+    const line = item.position.start.line;
+    if (!plan || CHUNK_BOX.test(b[line - 1] ?? "")) checked.delete(line);
+  };
+  if (plan) {
+    const executionHeadings = new Set(
+      markdown.headings
+        .filter((h) => h.depth === 2 && h.text.toLowerCase() === "execution")
+        .map((h) => h.line),
+    );
+    const nodes = markdown.tree.children;
+    const execution = nodes.findIndex(
+      (node) =>
+        node.type === "heading" &&
+        executionHeadings.has(node.position?.start.line ?? 0),
+    );
+    // Older plans can list numbered chunks without an Execution section.
+    for (const node of nodes.slice(execution + 1)) {
+      if (execution !== -1 && node.type === "heading" && node.depth <= 2) break;
+      if (node.type === "list") node.children.forEach(checkTask);
+    }
+  } else {
+    visit(markdown.tree, "listItem", checkTask);
+  }
+  return checked.size === 0;
 }
 
-const isRow = (line: string) => line.trimStart().startsWith("|");
-const cells = (row: string) =>
-  row
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/(?<!\\)\|$/, "")
-    .split(/(?<!\\)\|/)
-    .map((c) => c.trim().replace(/\s+/g, " "));
-// Rows compared by trimmed cells, separators by alignment only: formatters re-pad whole tables.
-const normalise = (line: string) =>
-  isRow(line)
-    ? cells(line)
-        .map((c) => (/^:?-+:?$/.test(c) ? c.replace(/-+/, "---") : c))
-        .join("|")
-    : line.trimEnd();
 const AGENT = new Set(["agent", "agent (questionable)"]);
+const authorText = (text: string) =>
+  text.trim().replace(/\s+/g, " ").toLowerCase();
+
+function decisionLog(text: string) {
+  const markdown = parseMarkdown(text);
+  const content = text.split(/\r\n|\r|\n/);
+  const tableLines = new Map<number, string>();
+  let last;
+  for (const node of markdown.tree.children) {
+    if (node.type !== "table" || !node.position) continue;
+    const start = node.position.start.line;
+    const end = node.position.end.line;
+    tableLines.set(start + 1, JSON.stringify(node.align ?? []));
+    for (const row of node.children) {
+      if (!row.position) continue;
+      // Use parser cell boundaries and preserve the original inline Markdown,
+      // including surplus cells and spaces inside code spans or links.
+      const cells = row.children.map(({ position }) =>
+        text
+          .slice(position?.start.offset, position?.end.offset)
+          .replace(/^(\|?)[ \t]+|[ \t]+(\|?$)/g, "$1$2"),
+      );
+      tableLines.set(row.position.start.line, JSON.stringify(cells));
+    }
+    const rendered = markdown.tables.find(
+      (table) => table.line === start && table.endLine === end,
+    );
+    last = { start, end, rows: rendered?.rows ?? [] };
+  }
+  return {
+    last,
+    rows: [...tableLines].sort(([a], [b]) => a - b).map(([, row]) => row),
+    content: content.map(
+      (line, i) => tableLines.get(i + 1) ?? JSON.stringify(line),
+    ),
+  };
+}
 
 /** Why a decision log change is more than appending agent rows; undefined when it isn't. */
 function decisionLogEdit(before: string, after: string): string | undefined {
-  const b = lines(before);
-  const a = lines(after);
-  const bn = b.map(normalise);
-  const an = a.map(normalise);
+  const b = decisionLog(before);
+  const a = decisionLog(after);
   const same = (x: readonly string[], y: readonly string[]) =>
     x.length === y.length && x.every((v, i) => v === y[i]);
-  const rowsOf = (l: readonly string[], n: readonly string[]) =>
-    n.filter((_, i) => isRow(l[i] ?? ""));
-  const bRows = rowsOf(b, bn);
-  if (!same(rowsOf(a, an).slice(0, bRows.length), bRows))
+  if (!same(a.rows.slice(0, b.rows.length), b.rows))
     return "edits or removes a row";
 
-  const last = b.findLastIndex(isRow);
-  if (last === -1)
-    return same(an, bn) ? undefined : "changes text outside the table";
-  const end = last + 1;
-  const added = a.length - b.length;
+  if (same(a.content, b.content)) return undefined; // Table realignment.
+  if (a.last === undefined || b.last === undefined)
+    return "changes text outside the table";
+  const end = b.last.end;
+  const added = a.last.end - end;
+  const beforeSuffix = b.content.slice(end);
+  const afterSuffix = a.content.slice(a.last.end);
+  // An appended row at EOF can end with or without a line terminator.
+  const atEnd = (suffix: readonly string[]) =>
+    suffix.length === 0 || same(suffix, [JSON.stringify("")]);
   if (
-    added < 0 ||
-    !same(an.slice(0, end), bn.slice(0, end)) ||
-    !same(an.slice(end + added), bn.slice(end))
+    added <= 0 ||
+    a.last.start !== b.last.start ||
+    !same(a.content.slice(0, end), b.content.slice(0, end)) ||
+    (!same(afterSuffix, beforeSuffix) &&
+      !(atEnd(beforeSuffix) && atEnd(afterSuffix)))
   )
     return "changes text outside the table";
 
-  let header = last;
-  while (header > 0 && isRow(b[header - 1] ?? "")) header--;
-  const madeBy = cells(b[header] ?? "").findIndex(
-    (c) => c.replace(/\*/g, "").trim().toLowerCase() === "made by",
+  const madeBy = b.last.rows[0]?.cells.findIndex(
+    (cell) => authorText(cell) === "made by",
   );
-  for (const row of a.slice(end, end + added)) {
-    if (!isRow(row)) return "changes text outside the table";
-    const c = cells(row);
-    if (c.some((x) => /\breplaces:/i.test(x)))
+  const appended = a.last.rows.filter(({ line }) => line > end);
+  if (appended.length !== added) return "changes text outside the table";
+  for (const { cells } of appended) {
+    if (cells.some((cell) => /\breplaces:/i.test(cell)))
       return "adds a row that replaces another";
-    if (madeBy === -1 || !AGENT.has((c[madeBy] ?? "").toLowerCase()))
+    if (madeBy === undefined || !AGENT.has(authorText(cells[madeBy] ?? "")))
       return "adds a row not made by agent";
   }
   return undefined;

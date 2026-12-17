@@ -122,7 +122,7 @@ Gate: `pnpm check && pnpm build`
       Accept: `pnpm vitest run src/core/docs/links.test.ts`
       Proves: AC7–AC8, including links in unmodified files, a deleted or renamed target, anchor changes and a dirty checkout.
       Depends: C03
-- [ ] C05 — Docs reviewer input contains bounded docs patches with the appropriate lenses.
+- [x] C05 — Docs reviewer input contains bounded docs patches with the appropriate lenses.
       Accept: `pnpm vitest run src/core/docs/selection.test.ts`
       Proves: AC12's input and lenses, R12 exemptions, and R15 priority, byte limits and omitted paths.
       Depends: C01

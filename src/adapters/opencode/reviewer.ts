@@ -68,8 +68,7 @@ export const PERMISSIONS: readonly PermissionRule[] = [
   { action: "read", resource: "*.env.example", effect: "allow" },
 ];
 
-const SYSTEM =
-  "You are a code reviewer. You only read; you never modify anything.";
+const SYSTEM = "You are a reviewer. You only read; you never modify anything.";
 const READY_POLL_MS = 100;
 /** setTimeout's largest delay; a larger one fires at once. */
 const MAX_DELAY_MS = 2 ** 31 - 1;
