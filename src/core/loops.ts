@@ -200,7 +200,37 @@ function fileLoop(
 
 const lines = (text: string) => text.split(/\r?\n/);
 const BOX = /^(\s*(?:[-*+]|\d+[.)])\s+)\[ \]/;
-const CHUNK_BOX = /^\s*(?:[-*+]|\d+[.)])\s+\[ \]\s+C\d+\b/;
+const CHUNK_BOX = /^(?:[-*+]|\d+[.)])\s+\[[ xX]\]\s+C\d+\b/;
+
+/** Top-level numbered tasks in Execution, or anywhere in a legacy plan. */
+export function planChunkTasks(
+  markdown: ReturnType<typeof parseMarkdown>,
+  source: string,
+): ListItem[] {
+  const executionHeadings = new Set(
+    markdown.headings
+      .filter((h) => h.depth === 2 && h.text.toLowerCase() === "execution")
+      .map((h) => h.line),
+  );
+  const nodes = markdown.tree.children;
+  const execution = nodes.findIndex(
+    (node) =>
+      node.type === "heading" &&
+      executionHeadings.has(node.position?.start.line ?? 0),
+  );
+  const tasks: ListItem[] = [];
+  for (const node of nodes.slice(execution + 1)) {
+    if (execution !== -1 && node.type === "heading" && node.depth <= 2) break;
+    if (node.type !== "list") continue;
+    for (const item of node.children) {
+      const offset = item.position?.start.offset;
+      if (typeof item.checked !== "boolean" || offset === undefined) continue;
+      const line = source.slice(offset).split(/\r\n|[\r\n]/, 1)[0] ?? "";
+      if (CHUNK_BOX.test(line)) tasks.push(item);
+    }
+  }
+  return tasks;
+}
 
 /** True when `after` is `before` with one or more `[ ]` boxes checked and nothing else changed. */
 function checksBoxesOnly(
@@ -227,26 +257,10 @@ function checksBoxesOnly(
   const markdown = parseMarkdown(before);
   const checkTask = (item: ListItem) => {
     if (item.checked !== false || !item.position) return;
-    const line = item.position.start.line;
-    if (!plan || CHUNK_BOX.test(b[line - 1] ?? "")) checked.delete(line);
+    checked.delete(item.position.start.line);
   };
   if (plan) {
-    const executionHeadings = new Set(
-      markdown.headings
-        .filter((h) => h.depth === 2 && h.text.toLowerCase() === "execution")
-        .map((h) => h.line),
-    );
-    const nodes = markdown.tree.children;
-    const execution = nodes.findIndex(
-      (node) =>
-        node.type === "heading" &&
-        executionHeadings.has(node.position?.start.line ?? 0),
-    );
-    // Older plans can list numbered chunks without an Execution section.
-    for (const node of nodes.slice(execution + 1)) {
-      if (execution !== -1 && node.type === "heading" && node.depth <= 2) break;
-      if (node.type === "list") node.children.forEach(checkTask);
-    }
+    planChunkTasks(markdown, before).forEach(checkTask);
   } else {
     visit(markdown.tree, "listItem", checkTask);
   }

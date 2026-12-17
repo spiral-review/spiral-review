@@ -61,6 +61,10 @@ htmlTags.add("video");
 const gfmTagFilter =
   /<(?=\/?(?:iframe|noembed|noframes|plaintext|script|style|title|textarea|xmp)[\t\n\f\r />])/gi;
 
+export function filterHtmlTags(html: string): string {
+  return html.replace(gfmTagFilter, "&lt;");
+}
+
 const headingDepths = new Map<string, MarkdownHeading["depth"]>([
   ["h1", 1],
   ["h2", 2],
@@ -205,7 +209,7 @@ export function parseMarkdown(source: string): ParsedMarkdown {
   const projected = toHast(tree, { allowDangerousHtml: true });
   const htmlAttributes = new Map<string, HtmlAttributes>();
   visit(projected, "raw", (node) => {
-    node.value = node.value.replace(gfmTagFilter, "&lt;");
+    node.value = filterHtmlTags(node.value);
     const start = node.position?.start;
     if (start?.offset !== undefined) {
       readHtmlAttributes(node.value, start.line, start.offset, htmlAttributes);

@@ -130,7 +130,7 @@ describe("immutable-doc", () => {
 
   it("rejects unchecking, boxes outside Execution, and checkbox lookalikes in code", async () => {
     const checked = execution.replace("[ ]", "[x]");
-    const prose = execution.replace("Execution", "Scope");
+    const prose = execution.replace("Execution", "Scope") + "\n## Execution\n";
     const code = "## Execution\n\n```md\n- [ ] C01 — Example\n```\n";
     const scope = "docs/plans/002_scope.md";
     const example = "docs/plans/003_example.md";
@@ -145,6 +145,19 @@ describe("immutable-doc", () => {
         (finding) => finding.file,
       ),
     ).toEqual([plan, scope, example]);
+  });
+
+  it("allows top-level legacy chunk checks, including alongside an append", async () => {
+    const legacy = execution.replace("## Execution\n\n", "");
+    const withAppend = "docs/plans/002_append.md";
+    commit({ [plan]: legacy, [withAppend]: legacy });
+    const checked = legacy.replace("[ ]", "[x]");
+    commit({ [plan]: checked, [withAppend]: checked + amendment });
+    const diff = await snapshots();
+    expect(classify(diff.files, await loadConfig(root)).reasons).toContainEqual(
+      { source: "rule", text: `loop execution: ${plan} only checks boxes` },
+    );
+    expect(runDocsChecks(checkInput(diff))).toEqual([]);
   });
 
   it("only exempts execution chunk boxes in plans", async () => {
@@ -249,6 +262,33 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it.each([
+    ["list item", "<ul>\n<li>Old.\n", "<li>New.</li>\n"],
+    ["closed list item", "<ul>\n<li>Old.</li>\n", "<li>New.</li>\n"],
+    ["table cell", "<table>\n<tr><td>Old.\n", "<td>New.</td>\n"],
+    ["table row", "<table>\n<tr><td>Old.\n", "<tr><td>New.</td></tr>\n"],
+  ])("allows an HTML append at a %s boundary", async (_, doc, append) => {
+    commit({ [prd]: doc });
+    commit({ [prd]: doc + append });
+    expect(runDocsChecks(checkInput(await snapshots()))).toEqual([]);
+  });
+
+  it("rejects HTML appends that extend an item or render before an existing table", async () => {
+    const table = "docs/prd/002_table.md";
+    const listHtml = "<ul>\n<li>Old.\n";
+    const tableHtml = "<table>\n<tr><td>Old.\n";
+    commit({ [prd]: listHtml, [table]: tableHtml });
+    commit({
+      [prd]: listHtml + "More text in the same item.\n",
+      [table]:
+        tableHtml + "<tr><td>New.</td></tr>\n<div>Outside the cell.</div>\n",
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: prd, blocking: true },
+      { file: table, blocking: true },
+    ]);
+  });
+
   it("ignores line ending changes inside raw HTML without collapsing literal spaces", async () => {
     const changed = "docs/prd/002_changed.md";
     const doc = "<pre>Line one\nLine  two</pre>\n";
@@ -274,6 +314,23 @@ describe("immutable-doc", () => {
     );
     expect(runDocsChecks(checkInput(diff))).toMatchObject([
       { file: changed, line: 3, quote: "Line two", blocking: true },
+    ]);
+  });
+
+  it("ignores whitespace in fence metadata without exempting language edits", async () => {
+    const changed = "docs/prd/002_changed.md";
+    const metadata = "docs/prd/003_metadata.md";
+    const doc = "```ts highlight  one\nconst example = 1;\n```\n";
+    commit({ [prd]: doc, [changed]: doc, [metadata]: doc });
+    const aligned = doc.replace("highlight  one", "highlight one");
+    commit({
+      [prd]: aligned,
+      [changed]: aligned.replace("```ts", "```js"),
+      [metadata]: aligned.replace("highlight one", "highlight two"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: changed, blocking: true },
+      { file: metadata, blocking: true },
     ]);
   });
 
@@ -323,6 +380,29 @@ describe("immutable-doc", () => {
         file: changed,
         line: 5,
         quote: "| Today | Accepted | Luca |",
+        blocking: true,
+      },
+    ]);
+  });
+
+  it("allows filling or omitting ADR status after other empty columns", async () => {
+    const doc =
+      "# Decision\n\n| Date | Reviewer | Status |\n| --- | --- | --- |\n";
+    const cleared = "docs/adr/ADR-002_work.md";
+    const changed = "docs/adr/ADR-003_work.md";
+    const omitted = doc + "| Today |\n";
+    const accepted = doc + "| Today | | Accepted |\n";
+    commit({ [adr]: omitted, [cleared]: accepted, [changed]: omitted });
+    commit({
+      [adr]: accepted,
+      [cleared]: omitted,
+      [changed]: doc + "| Today | Luca | Accepted |\n",
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      {
+        file: changed,
+        line: 5,
+        quote: "| Today | Luca | Accepted |",
         blocking: true,
       },
     ]);

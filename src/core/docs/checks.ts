@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
+import { raw } from "hast-util-raw";
 import { Parser } from "htmlparser2";
-import type { ListItem, Nodes, Root } from "mdast";
+import type { Nodes, Root } from "mdast";
 import { visit } from "unist-util-visit";
 import { CONFIG_FILE, parseDocsConfig, type DocsCheckName } from "../config.js";
 import {
@@ -11,8 +12,8 @@ import {
   type ReviewerFinding,
 } from "../findings.js";
 import type { ChangedFile } from "../git.js";
-import { ADRS, matchesAny, PLANS, PRDS } from "../loops.js";
-import { parseMarkdown } from "./markdown.js";
+import { ADRS, matchesAny, planChunkTasks, PLANS, PRDS } from "../loops.js";
+import { filterHtmlTags, parseMarkdown } from "./markdown.js";
 
 type Snapshot = "base" | "head";
 
@@ -203,56 +204,34 @@ function normalizeStatus(
   );
   if (column === undefined || column < 0) return;
   const row = table.children[1];
-  if (!row) return;
-  const cell = row.children[column];
-  let start = cell?.position?.start;
-  let end = cell?.position?.end;
-  if (!cell && column === row.children.length) {
-    // GFM renders omitted cells as empty. Reuse an existing
-    // row-ending pipe as the cell separator, without consuming an escaped pipe.
-    end = row.position?.end;
-    if (end?.offset === undefined) return;
-    const lastCell = row.children.at(-1);
-    const contentEnd =
-      lastCell?.children.at(-1)?.position?.end.offset ??
-      lastCell?.position?.start.offset;
-    const closingPipe = /\|[ \t]*$/.exec(source.slice(contentEnd, end.offset));
-    start = { ...end, column: end.column - (closingPipe?.[0].length ?? 0) };
-    row.children.push({ type: "tableCell", children: [] });
+  if (!row?.position) return;
+  const { start, end } = row.position;
+  const width = Math.max(
+    row.children.length,
+    table.children[0]?.children.length ?? 0,
+  );
+  const cells: string[] = [];
+  // GFM renders omitted cells as empty. Pad the row before masking its status,
+  // preserving the source inside other cells, including escaped pipes.
+  for (let index = 0; index < width; index++) {
+    const cell = (row.children[index] ??= { type: "tableCell", children: [] });
+    const first = cell.children[0]?.position?.start.offset;
+    const last = cell.children.at(-1)?.position?.end.offset;
+    if (index === column) cell.children = [];
+    cells.push(
+      index === column
+        ? "StatusValue"
+        : first === undefined || last === undefined
+          ? ""
+          : source.slice(first, last),
+    );
   }
-  if (!start || !end) return;
-  if (cell) cell.children = [];
   return {
     line: start.line,
     startColumn: start.column,
     endColumn: end.column,
-    value: "|StatusValue|",
+    value: `|${cells.join("|")}|`,
   };
-}
-
-function executionChunks(doc: ReturnType<typeof parseMarkdown>): ListItem[] {
-  const headings = new Map(doc.headings.map(({ line, text }) => [line, text]));
-  const chunks: ListItem[] = [];
-  let inExecution = false;
-  for (const node of doc.tree.children) {
-    if (node.type === "heading" && node.depth <= 2) {
-      const label = headings.get(node.position?.start.line ?? 0);
-      inExecution = node.depth === 2 && label?.toLowerCase() === "execution";
-    }
-    if (!inExecution || node.type !== "list") continue;
-    for (const item of node.children) {
-      const paragraph = item.children[0];
-      const label =
-        paragraph?.type === "paragraph" ? paragraph.children[0] : undefined;
-      if (
-        typeof item.checked === "boolean" &&
-        label?.type === "text" &&
-        /^C\d+(?:\s|$)/.test(label.value)
-      )
-        chunks.push(item);
-    }
-  }
-  return chunks;
 }
 
 function compactSource(
@@ -300,8 +279,8 @@ function immutableEdit(
       headEdits.push(newStatus);
     }
   } else if (policy === "plan") {
-    const oldItems = executionChunks(base);
-    for (const [index, item] of executionChunks(head).entries()) {
+    const oldItems = planChunkTasks(base, before);
+    for (const [index, item] of planChunkTasks(head, after).entries()) {
       const start = item.position?.start;
       if (
         oldItems[index]?.checked !== false ||
@@ -476,19 +455,14 @@ function preformattedText(doc: ReturnType<typeof parseMarkdown>): Set<number> {
 function htmlTokens(source: string, prefixEnd = source.length) {
   // An inline closing tag can be its own Markdown node, without its opener.
   const closing = /^<\/([a-z][\w:-]*)[ \t\r\n]*>$/i.exec(source);
-  if (closing) return { tokens: [["close", closing[1]]], complete: false };
+  if (closing) return [["close", closing[1]]];
 
   const tokens: unknown[] = [];
   const elements: { name: string; literal: boolean }[] = [];
   let offset = 0;
-  let closedBeforeAppend: boolean | undefined;
   function pushToken(token: unknown, end = parser.endIndex + 1) {
     const start = parser.startIndex;
-    if (start >= prefixEnd) {
-      // An appended opening tag may already have implicitly closed an element.
-      closedBeforeAppend ??=
-        elements.length === 0 && source.slice(prefixEnd, start).trim() === "";
-    } else if (end <= prefixEnd) {
+    if (start < prefixEnd && end <= prefixEnd) {
       tokens.push(source.slice(offset, start), token);
       offset = end;
     }
@@ -504,7 +478,6 @@ function htmlTokens(source: string, prefixEnd = source.length) {
       },
       onclosetag(name, implied) {
         if (!implied) pushToken(["close", name]);
-        // An implicit EOF close does not make an HTML prefix complete.
         if (parser.endIndex < source.length && elements.at(-1)?.name === name)
           elements.pop();
       },
@@ -528,13 +501,59 @@ function htmlTokens(source: string, prefixEnd = source.length) {
     { decodeEntities: false },
   );
   parser.end(source);
-  const remainder = source.slice(offset, prefixEnd);
-  tokens.push(remainder);
-  return {
-    tokens,
-    complete:
-      (closedBeforeAppend ?? elements.length === 0) && remainder.trim() === "",
-  };
+  tokens.push(source.slice(offset, prefixEnd));
+  return tokens;
+}
+
+function renderHtmlFragment(value: string) {
+  // `raw` preserves the input root for fragments.
+  return raw({
+    type: "root",
+    children: [{ type: "raw", value: filterHtmlTags(value) }],
+  }) as Extract<ReturnType<typeof raw>, { type: "root" }>;
+}
+
+type HtmlChildren = ReturnType<typeof renderHtmlFragment>["children"];
+
+/** An append can add siblings within an existing list or table. */
+function preservesHtmlChildren(
+  before: HtmlChildren,
+  after: HtmlChildren,
+  literal = false,
+): boolean {
+  const content = (children: HtmlChildren) =>
+    literal
+      ? children
+      : children.filter(
+          (node) => node.type !== "text" || !/^[ \t\r\n]*$/.test(node.value),
+        );
+  const old = content(before);
+  const next = content(after);
+  if (literal && old.length !== next.length) return false;
+  return old.every((node, index) => {
+    const other = next[index];
+    if (node.type !== other?.type) return false;
+    if (node.type === "element" && other.type === "element")
+      return (
+        node.tagName === other.tagName &&
+        isDeepStrictEqual(node.properties, other.properties) &&
+        preservesHtmlChildren(
+          node.children,
+          other.children,
+          literal || literalHtml.has(node.tagName),
+        )
+      );
+    if (node.type === "text" && other.type === "text" && !literal)
+      return (
+        collapseWhitespace(node.value).replace(/ $/, "") ===
+        collapseWhitespace(other.value).replace(/ $/, "")
+      );
+    const oldFields = { ...node };
+    const newFields = { ...other };
+    delete oldFields.position;
+    delete newFields.position;
+    return isDeepStrictEqual(oldFields, newFields);
+  });
 }
 
 function originalLines(value: string, extraLines: number): string {
@@ -574,12 +593,16 @@ function changedStructure(
   if (base.type === "html" && head.type === "html") {
     if (base.value === head.value) return;
     // HTML normalizes CRLF and CR before tokenization, including in <pre>.
-    const old = htmlTokens(normalizeLineEndings(base.value));
+    const old = normalizeLineEndings(base.value);
     const html = normalizeLineEndings(head.value);
     const next = htmlTokens(html, originalLines(html, extraLines).length);
     if (
-      (extraLines <= 0 || next.complete) &&
-      isDeepStrictEqual(old.tokens, next.tokens)
+      isDeepStrictEqual(htmlTokens(old), next) &&
+      (extraLines <= 0 ||
+        preservesHtmlChildren(
+          renderHtmlFragment(old).children,
+          renderHtmlFragment(html).children,
+        ))
     )
       return;
     return edit;
@@ -615,6 +638,10 @@ function changedStructure(
   if (oldFields.type === "code" && newFields.type === "code") {
     oldFields.value = normalizeLineEndings(oldFields.value);
     newFields.value = normalizeLineEndings(newFields.value);
+    // The renderer uses the language and code, but does not render metadata.
+    // The compact source comparison still checks its non-whitespace content.
+    delete oldFields.meta;
+    delete newFields.meta;
   }
   if (!isDeepStrictEqual(oldFields, newFields)) return edit;
 }
