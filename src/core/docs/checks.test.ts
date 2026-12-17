@@ -216,6 +216,23 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it("allows blank-line changes between HTML blocks that render identically", async () => {
+    const split = "docs/prd/002_split.md";
+    const literal = "docs/prd/003_literal.md";
+    const separated = "<p>First line.</p>\n\n<p>Next line.</p>\n";
+    const adjacent = separated.replace("\n\n", "\n");
+    const pre = "<pre>First line.\n\nNext line.</pre>\n";
+    commit({ [prd]: separated, [split]: adjacent, [literal]: pre });
+    commit({
+      [prd]: adjacent,
+      [split]: separated,
+      [literal]: pre.replace("\n\n", "\n"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: literal, line: 0, quote: "", blocking: true },
+    ]);
+  });
+
   it("preserves whitespace in Markdown text nested inside inline HTML pre", async () => {
     const doc = "Example: <pre><b>A   B</b></pre> and C   D.\n";
     const ordinary = "docs/prd/002_ordinary.md";
@@ -438,6 +455,36 @@ describe("immutable-doc", () => {
         file: shifted,
         line: 5,
         quote: "| Today | Accepted</td><td> | Luca |",
+        blocking: true,
+      },
+    ]);
+  });
+
+  it("only exempts ADR status anchors that leave existing anchor targets intact", async () => {
+    const heading = "docs/adr/ADR-002_work.md";
+    const explicit = "docs/adr/ADR-003_work.md";
+    const original = adrText
+      .replace("| Accepted |", "| Proposed |")
+      .replace("## Decision", "## Accepted");
+    const status = (value: string) =>
+      original.replace("| Proposed |", `| ${value} |`);
+    commit({ [adr]: original, [heading]: original, [explicit]: original });
+    commit({
+      [adr]: status("<h2>Superseded</h2>"),
+      [heading]: status("<h2>Accepted</h2>"),
+      [explicit]: status('<a id="accepted">Accepted</a>'),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      {
+        file: heading,
+        line: 5,
+        quote: "| 2026-10-11 | <h2>Accepted</h2> |",
+        blocking: true,
+      },
+      {
+        file: explicit,
+        line: 5,
+        quote: '| 2026-10-11 | <a id="accepted">Accepted</a> |',
         blocking: true,
       },
     ]);

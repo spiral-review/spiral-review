@@ -293,6 +293,14 @@ function maskRenderedStatus(
   return true;
 }
 
+function renderedAnchorTargets(doc: ReturnType<typeof parseMarkdown>) {
+  const targets: (readonly string[] | undefined)[] = [];
+  visit(doc.rendered, "element", (node) => {
+    targets.push(doc.anchorsByElement.get(node));
+  });
+  return targets;
+}
+
 function compactSource(
   source: string,
   edits: readonly SourceEdit[],
@@ -431,24 +439,30 @@ function immutableEdit(
     return { side: "head", line };
   }
 
-  // Heading slugs can change even when consecutive spaces render as one.
-  for (const [index, heading] of base.headings.entries()) {
-    const next = head.headings[index];
-    if (next && heading.anchor !== next.anchor)
-      return { side: "head", line: next.line };
-  }
   // Inline HTML can affect the document outside its Markdown table cell.
-  if (
-    statusChange &&
-    (!maskRenderedStatus(base, statusChange.before) ||
+  if (statusChange) {
+    if (
+      !maskRenderedStatus(base, statusChange.before) ||
       !maskRenderedStatus(head, statusChange.after) ||
       !preservesHtmlChildren(
         base.rendered.children,
         head.rendered.children,
         "exact",
-      ))
-  )
-    return { side: "head", line: statusChange.after.edit.line };
+      ) ||
+      !isDeepStrictEqual(
+        renderedAnchorTargets(base),
+        renderedAnchorTargets(head),
+      )
+    )
+      return { side: "head", line: statusChange.after.edit.line };
+  } else {
+    // Heading slugs can change even when consecutive spaces render as one.
+    for (const [index, heading] of base.headings.entries()) {
+      const next = head.headings[index];
+      if (next && heading.anchor !== next.anchor)
+        return { side: "head", line: next.line };
+    }
+  }
 }
 
 /** A whole-line deletion can shift an intact suffix up, even if an append follows it. */
@@ -643,6 +657,31 @@ type StructureEdit =
   | (LineEvidence & { side: "base" })
   | (LineEvidence & { side: "head"; baseLine: number; baseEndLine: number });
 
+/** A blank line can split a raw HTML block in Markdown without splitting its HTML. */
+function joinAdjacentHtml(children: readonly Nodes[]): Nodes[] {
+  const joined: Nodes[] = [];
+  for (const child of children) {
+    const previous = joined.at(-1);
+    if (
+      child.type === "html" &&
+      child.position &&
+      previous?.type === "html" &&
+      previous.position &&
+      child.position.start.line > previous.position.end.line
+    ) {
+      const gap = child.position.start.line - previous.position.end.line;
+      joined[joined.length - 1] = {
+        type: "html",
+        value: previous.value + "\n".repeat(gap) + child.value,
+        position: { start: previous.position.start, end: child.position.end },
+      };
+    } else {
+      joined.push(child);
+    }
+  }
+  return joined;
+}
+
 function changedStructure(
   base: Nodes,
   head: Nodes,
@@ -696,9 +735,11 @@ function changedStructure(
       : edit;
   }
   if ("children" in oldFields && "children" in newFields) {
-    const { children: oldChildren, ...oldProps } = oldFields;
-    const { children: newChildren, ...newProps } = newFields;
+    const { children: baseChildren, ...oldProps } = oldFields;
+    const { children: headChildren, ...newProps } = newFields;
     if (!isDeepStrictEqual(oldProps, newProps)) return edit;
+    const oldChildren = joinAdjacentHtml(baseChildren);
+    const newChildren = joinAdjacentHtml(headChildren);
     for (const [index, child] of oldChildren.entries()) {
       const next = newChildren[index];
       if (!next) return { side: "base", line: child.position?.start.line ?? 1 };

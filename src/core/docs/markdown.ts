@@ -37,13 +37,21 @@ interface MarkdownLink extends SourceLines {
 
 interface ParsedMarkdown {
   tree: Root;
-  rendered: Extract<ReturnType<typeof raw>, { type: "root" }>;
+  rendered: RenderedMarkdown;
+  /** Resolved anchors attached to their first rendered target. */
+  anchorsByElement: ReadonlyMap<RenderedElement, readonly string[]>;
   headings: MarkdownHeading[];
   /** Heading slugs and explicit HTML IDs, mapped to their first source line. */
   anchors: ReadonlyMap<string, number>;
   tables: MarkdownTable[];
   links: MarkdownLink[];
 }
+
+type RenderedMarkdown = Extract<ReturnType<typeof raw>, { type: "root" }>;
+type RenderedElement = Extract<
+  RenderedMarkdown["children"][number],
+  { type: "element" }
+>;
 
 function sourceLines(position: NonNullable<Root["position"]>): SourceLines {
   return { line: position.start.line, endLine: position.end.line };
@@ -224,10 +232,15 @@ export function parseMarkdown(source: string): ParsedMarkdown {
   const slugger = new GithubSlugger();
   const headings: MarkdownHeading[] = [];
   const anchors = new Map<string, number>();
+  const anchorsByElement = new Map<RenderedElement, string[]>();
   const tables: MarkdownTable[] = [];
   const links: MarkdownLink[] = [];
-  const addAnchor = (id: string, line: number): void => {
-    if (!anchors.has(id)) anchors.set(id, line);
+  const addAnchor = (node: RenderedElement, id: string, line: number): void => {
+    if (anchors.has(id)) return;
+    anchors.set(id, line);
+    const ids = anchorsByElement.get(node) ?? [];
+    ids.push(id);
+    anchorsByElement.set(node, ids);
   };
 
   visit(rendered, "element", (node, _index, parent) => {
@@ -240,7 +253,7 @@ export function parseMarkdown(source: string): ParsedMarkdown {
         : htmlAttributes.get(locationKey(lines.line, offset, node.tagName));
     if (attributes && htmlTags.has(node.tagName)) {
       const id = attributes.get("id");
-      if (id?.value) addAnchor(id.value, id.line);
+      if (id?.value) addAnchor(node, id.value, id.line);
       const link = readHtmlLink(
         node.tagName,
         parent?.type === "element" ? parent.tagName : undefined,
@@ -257,7 +270,7 @@ export function parseMarkdown(source: string): ParsedMarkdown {
       // spaces in the rendered heading that GitHub preserves in its slug.
       const anchor = slugger.slug(attributes ? text : renderedText);
       headings.push({ ...lines, depth, text, anchor });
-      addAnchor(anchor, lines.line);
+      addAnchor(node, anchor, lines.line);
     } else if (node.tagName === "table" && !attributes) {
       const rows: MarkdownTable["rows"] = [];
       visit(node, "element", (row) => {
@@ -277,5 +290,5 @@ export function parseMarkdown(source: string): ParsedMarkdown {
     }
   });
 
-  return { tree, rendered, headings, anchors, tables, links };
+  return { tree, rendered, headings, anchors, anchorsByElement, tables, links };
 }
