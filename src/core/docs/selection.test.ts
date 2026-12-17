@@ -202,6 +202,20 @@ it("exempts agent appends in GFM tables without outer pipes", () => {
   ).toEqual([]);
 });
 
+it("exempts an agent append to a decision table without a final newline", () => {
+  const before = "| Decision | Made By |\n| --- | --- |\n| Old | owner |";
+  const after = `${before}\n| New | agent |\n`;
+  const change = (text: string) => ({
+    ...file("docs/decisions.md"),
+    before,
+    after: text,
+  });
+  expect(select([change(after)]).included).toEqual([]);
+  expect(select([change(`${after}\n`)]).included).toEqual([
+    { path: "docs/decisions.md", loop: "feature" },
+  ]);
+});
+
 it("reviews replacements encoded as Markdown character references", () => {
   const before =
     "| Decision | Reasoning | Made By |\n| --- | --- | --- |\n| Old | | owner |\n";
@@ -444,6 +458,39 @@ it("points reviewers to the committed target of an AGENTS.md symlink", () =>
       );
       return Promise.resolve();
     });
+  }));
+
+it("reviews plan and roadmap patches that check a box and change the executable bit", () =>
+  inRepo(async (repo, git, write, commit) => {
+    git("config", "core.filemode", "true");
+    const plan = "docs/plans/001_plan.md";
+    const roadmap = "ROADMAP.md";
+    const before = {
+      [plan]: "## Execution\n\n- [ ] C01 — ship\n",
+      [roadmap]: "- [ ] Ship\n",
+    };
+    for (const [path, text] of Object.entries(before)) write(path, text);
+    commit("base");
+    git("switch", "-qc", "feature");
+    for (const [path, text] of Object.entries(before)) {
+      write(path, text.replace("[ ]", "[x]"));
+      chmodSync(join(repo, path), 0o755);
+    }
+    commit("check boxes and make docs executable");
+    const { files } = await branchDiff(repo, { base: "main" });
+    const config = parseConfig("");
+    const classified = kindAndLoop(files, config.tiers);
+    expect(files).toHaveLength(2);
+    for (const { diff } of files)
+      expect(diff).toContain("old mode 100644\nnew mode 100755");
+    expect(classified.files.map(({ boxOnly }) => boxOnly)).toEqual([
+      false,
+      false,
+    ]);
+    expect(selectDocs(files, classified.files, config).included).toEqual([
+      { path: roadmap, loop: "strategy" },
+      { path: plan, loop: "feature" },
+    ]);
   }));
 
 it("reviews decision-log executable-bit changes with or without an agent append", () =>

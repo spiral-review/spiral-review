@@ -156,9 +156,14 @@ function fileLoop(
     file.status === "modified" && file.before !== null && file.after !== null
       ? { before: file.before, after: file.after }
       : undefined;
+  // A type change is rendered as a deletion and addition under one file.
+  const modeChanged = /\n(?:old|deleted file|new file) mode [0-7]{6}\n/.test(
+    file.diff ?? "",
+  );
 
   const boxOnly =
     text !== undefined &&
+    !modeChanged &&
     (only(PLANS) || only(ROADMAP)) &&
     checksBoxesOnly(text.before, text.after, only(PLANS));
   if (boxOnly)
@@ -170,10 +175,7 @@ function fileLoop(
     };
 
   if (text !== undefined && only(DECISION_LOG)) {
-    // A type change is rendered as a deletion and addition under one file.
-    const edit = /\n(?:old|deleted file|new file) mode [0-7]{6}\n/.test(
-      file.diff ?? "",
-    )
+    const edit = modeChanged
       ? "changes file mode"
       : decisionLogEdit(text.before, text.after);
     return edit === undefined
@@ -304,11 +306,16 @@ function decisionLogEdit(before: string, after: string): string | undefined {
     return "changes text outside the table";
   const end = b.last.end;
   const added = a.last.end - end;
+  const beforeSuffix = b.content.slice(end);
+  const afterSuffix = a.content.slice(a.last.end);
+  // The split's final empty entry can be the new row's line terminator.
+  const endsWithAppendedNewline =
+    beforeSuffix.length === 0 && same(afterSuffix, [JSON.stringify("")]);
   if (
     added <= 0 ||
     a.last.start !== b.last.start ||
     !same(a.content.slice(0, end), b.content.slice(0, end)) ||
-    !same(a.content.slice(a.last.end), b.content.slice(end))
+    (!same(afterSuffix, beforeSuffix) && !endsWithAppendedNewline)
   )
     return "changes text outside the table";
 
