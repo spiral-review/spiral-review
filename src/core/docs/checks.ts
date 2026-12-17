@@ -198,20 +198,17 @@ function normalizeStatus(
   const parsed = doc.tables.find(
     (candidate) => candidate.line === table.position?.start.line,
   );
-  const headers = parsed?.rows[0]?.cells;
-  const column = headers?.findIndex((cell) => cell.toLowerCase() === "status");
-  if (!headers || column === undefined || column < 0) return;
+  const column = parsed?.rows[0]?.cells.findIndex(
+    (cell) => cell.toLowerCase() === "status",
+  );
+  if (column === undefined || column < 0) return;
   const row = table.children[1];
   if (!row) return;
   const cell = row.children[column];
   let start = cell?.position?.start;
   let end = cell?.position?.end;
-  if (
-    !cell &&
-    column === headers.length - 1 &&
-    column === row.children.length
-  ) {
-    // GFM renders an omitted trailing cell as empty. Reuse an existing
+  if (!cell && column === row.children.length) {
+    // GFM renders omitted cells as empty. Reuse an existing
     // row-ending pipe as the cell separator, without consuming an escaped pipe.
     end = row.position?.end;
     if (end?.offset === undefined) return;
@@ -371,8 +368,8 @@ function immutableEdit(
     preformatted,
   );
   if (shapeEdit) {
-    const { side, line, endLine = line } = shapeEdit;
-    if (side === "base") return shapeEdit;
+    if (shapeEdit.side === "base") return shapeEdit;
+    const { line, endLine = line, baseLine, baseEndLine } = shapeEdit;
     const end = Math.min(endLine, boundary);
     const added = changedLineInRange(file.diff, "head", line, end);
     if (added !== undefined) return { side: "head", line: added };
@@ -380,7 +377,17 @@ function immutableEdit(
     // line by its position in that head range, then cite it on the base side.
     const removed = changedLineInRange(file.diff, "base", line, end, "head");
     if (removed !== undefined) return { side: "base", line: removed };
-    return { side, line };
+    // An insertion can split the old node, leaving the new node above the gap.
+    const inserted = changedLineInRange(
+      file.diff,
+      "head",
+      baseLine,
+      baseEndLine,
+      "base",
+    );
+    if (inserted !== undefined && inserted <= boundary)
+      return { side: "head", line: inserted };
+    return { side: "head", line };
   }
 
   // Heading slugs can change even when consecutive spaces render as one.
@@ -450,6 +457,7 @@ const literalHtml = new Set([
   "xmp",
 ]);
 const collapseWhitespace = (text: string) => text.replace(/[ \t\r\n]+/g, " ");
+const htmlLineEndings = (text: string) => text.replace(/\r\n?/g, "\n");
 
 /** Inline HTML tags can enclose separate Markdown text nodes. */
 function preformattedText(doc: ReturnType<typeof parseMarkdown>): Set<number> {
@@ -464,8 +472,8 @@ function preformattedText(doc: ReturnType<typeof parseMarkdown>): Set<number> {
   return offsets;
 }
 
-/** Compare HTML tokens preserving attribute values and literal text. */
-function htmlTokens(source: string) {
+/** Tokenize through the append, comparing only the original prefix. */
+function htmlTokens(source: string, prefixEnd = source.length) {
   // An inline closing tag can be its own Markdown node, without its opener.
   const closing = /^<\/([a-z][\w:-]*)[ \t\r\n]*>$/i.exec(source);
   if (closing) return { tokens: [["close", closing[1]]], complete: false };
@@ -473,9 +481,17 @@ function htmlTokens(source: string) {
   const tokens: unknown[] = [];
   const elements: { name: string; literal: boolean }[] = [];
   let offset = 0;
-  function pushToken(token: unknown) {
-    tokens.push(source.slice(offset, parser.startIndex), token);
-    offset = parser.endIndex + 1;
+  let closedBeforeAppend: boolean | undefined;
+  function pushToken(token: unknown, end = parser.endIndex + 1) {
+    const start = parser.startIndex;
+    if (start >= prefixEnd) {
+      // An appended opening tag may already have implicitly closed an element.
+      closedBeforeAppend ??=
+        elements.length === 0 && source.slice(prefixEnd, start).trim() === "";
+    } else if (end <= prefixEnd) {
+      tokens.push(source.slice(offset, start), token);
+      offset = end;
+    }
   }
   const parser = new Parser(
     {
@@ -497,19 +513,28 @@ function htmlTokens(source: string) {
           pushToken(source.slice(parser.startIndex, parser.endIndex + 1));
       },
       ontext(text) {
+        const prefix = text.slice(
+          0,
+          Math.max(0, prefixEnd - parser.startIndex),
+        );
         pushToken(
           elements.some(({ literal }) => literal)
-            ? text
-            : collapseWhitespace(text),
+            ? prefix
+            : collapseWhitespace(prefix),
+          Math.min(parser.endIndex + 1, prefixEnd),
         );
       },
     },
     { decodeEntities: false },
   );
   parser.end(source);
-  const remainder = source.slice(offset);
+  const remainder = source.slice(offset, prefixEnd);
   tokens.push(remainder);
-  return { tokens, complete: elements.length === 0 && remainder.trim() === "" };
+  return {
+    tokens,
+    complete:
+      (closedBeforeAppend ?? elements.length === 0) && remainder.trim() === "",
+  };
 }
 
 function originalLines(value: string, extraLines: number): string {
@@ -519,12 +544,16 @@ function originalLines(value: string, extraLines: number): string {
   return boundary === undefined ? "" : value.slice(0, boundary);
 }
 
+type StructureEdit =
+  | (LineEvidence & { side: "base" })
+  | (LineEvidence & { side: "head"; baseLine: number; baseEndLine: number });
+
 function changedStructure(
   base: Nodes,
   head: Nodes,
   boundary: number,
   preformatted: ReadonlySet<number>,
-): LineEvidence | undefined {
+): StructureEdit | undefined {
   const oldFields = { ...base };
   const newFields = { ...head };
   const headLine = head.position?.start.line ?? 1;
@@ -537,15 +566,19 @@ function changedStructure(
     side: "head",
     line: headLine,
     endLine: head.position?.end.line ?? headLine,
+    baseLine: base.position?.start.line ?? 1,
+    baseEndLine: base.position?.end.line ?? 1,
   } as const;
   if (base.type !== head.type) return edit;
   const extraLines = edit.endLine - boundary;
   if (base.type === "html" && head.type === "html") {
     if (base.value === head.value) return;
-    const old = htmlTokens(base.value);
-    const next = htmlTokens(originalLines(head.value, extraLines));
+    // HTML normalizes CRLF and CR before tokenization, including in <pre>.
+    const old = htmlTokens(htmlLineEndings(base.value));
+    const html = htmlLineEndings(head.value);
+    const next = htmlTokens(html, originalLines(html, extraLines).length);
     if (
-      (extraLines <= 0 || (old.complete && next.complete)) &&
+      (extraLines <= 0 || next.complete) &&
       isDeepStrictEqual(old.tokens, next.tokens)
     )
       return;
@@ -556,7 +589,9 @@ function changedStructure(
     const original = originalLines(head.value, extraLines);
     const offset = head.position?.start.offset;
     if (offset !== undefined && preformatted.has(offset))
-      return base.value === original ? undefined : edit;
+      return htmlLineEndings(base.value) === htmlLineEndings(original)
+        ? undefined
+        : edit;
     return collapseWhitespace(base.value) === collapseWhitespace(original)
       ? undefined
       : edit;
@@ -573,7 +608,7 @@ function changedStructure(
     }
     const extra = newChildren[oldChildren.length]?.position?.start.line;
     if (extra !== undefined && extra <= boundary)
-      return { side: "head", line: extra };
+      return { ...edit, line: extra, endLine: extra };
     return;
   }
   if (!isDeepStrictEqual(oldFields, newFields)) return edit;

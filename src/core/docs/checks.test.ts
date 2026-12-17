@@ -236,6 +236,32 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it("allows an HTML append that implicitly closes the preceding element", async () => {
+    const changed = "docs/prd/002_changed.md";
+    const doc = "<p>Existing requirement.\n";
+    commit({ [prd]: doc, [changed]: doc });
+    commit({
+      [prd]: doc + "<p>New guidance.\n",
+      [changed]: doc + "More text in the same paragraph.\n",
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: changed, blocking: true },
+    ]);
+  });
+
+  it("ignores line ending changes inside raw HTML without collapsing literal spaces", async () => {
+    const changed = "docs/prd/002_changed.md";
+    const doc = "<pre>Line one\nLine  two</pre>\n";
+    commit({ [prd]: doc, [changed]: doc.replaceAll("\n", "\r\n") });
+    commit({
+      [prd]: doc.replaceAll("\n", "\r\n"),
+      [changed]: doc.replace("Line  two", "Line two").replaceAll("\n", "\r\n"),
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: changed, line: 2, quote: "Line two</pre>", blocking: true },
+    ]);
+  });
+
   it("allows filling or omitting the trailing ADR status without exempting other cells", async () => {
     const doc = "# Decision\n\n| Date | Status |\n| --- | --- |\n";
     const clear = "docs/adr/ADR-002_work.md";
@@ -265,6 +291,35 @@ describe("immutable-doc", () => {
     commit({ [prd]: `${first}\n${second}\n` + amendment });
     expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
       { file: prd, line: 0, quote: "", cited: true, blocking: true },
+    ]);
+  });
+
+  it("allows filling an omitted ADR status before another omitted column", async () => {
+    const doc =
+      "# Decision\n\n| Date | Status | Reviewer |\n| --- | --- | --- |\n";
+    const changed = "docs/adr/ADR-002_work.md";
+    commit({ [adr]: doc + "| Today |\n", [changed]: doc + "| Today |\n" });
+    commit({
+      [adr]: doc + "| Today | Accepted |\n",
+      [changed]: doc + "| Today | Accepted | Luca |\n",
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      {
+        file: changed,
+        line: 5,
+        quote: "| Today | Accepted | Luca |",
+        blocking: true,
+      },
+    ]);
+  });
+
+  it("quotes the added blank line when its insertion splits a paragraph", async () => {
+    const first = "First requirement.";
+    const second = "Second requirement.";
+    commit({ [prd]: `${first}\n${second}\n` });
+    commit({ [prd]: `${first}\n\n${second}\n` });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: prd, line: 2, quote: "", cited: true, blocking: true },
     ]);
   });
 
