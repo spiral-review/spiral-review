@@ -1,23 +1,23 @@
 # Handover
 
-Updated: 2026-12-17, Plan 004 C05 (#61)
+Updated: 2026-12-17, Plan 004 C02 review cap
 
 ## Where we are
 
-Plan 003 and [Plan 004](plans/004_docs-review.md) C01 (#55) and C05 (#61) are merged. C05's final independent review passed.
+Plan 003 and [Plan 004](plans/004_docs-review.md) C01 (#55) and C05 (#61) are merged. C02 reached the independent review cap.
 
 ## Prove it
 
 Run: `pnpm install --frozen-lockfile && pnpm check && pnpm build`
-Expect: 471 tests pass, 2 opt-in live tests skip, and the build emits `dist/`. `pnpm vitest run src/core/docs/selection.test.ts` passes all 24 tests.
+Expect: 471 tests pass, 2 opt-in live tests skip, and the build emits `dist/`. On the C02 branch, the gate passed with 486 tests and the acceptance suite passed all 29.
 
 ## Active chunk
 
-C02 — Named immutable-doc check, `feat/plan-004-c02-immutable-doc`.
+C02 — Named immutable-doc check, `feat/plan-004-c02-immutable-doc` at `89c68d9`. F8: converting LF to CRLF inside a fenced code block produces a blocking finding even though the rendered Markdown is unchanged.
 
 ## Next action
 
-Run `execute-plan docs/plans/004_docs-review.md`.
+The [owner confirmed](https://github.com/spiral-review/spiral-review/pull/62#issuecomment-7800644573) resuming C02 with F8. After merging this handover, run `execute-plan docs/plans/004_docs-review.md`.
 
 ## Decisions not to reopen
 
