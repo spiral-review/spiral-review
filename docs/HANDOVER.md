@@ -1,23 +1,23 @@
 # Handover
 
-Updated: 2026-12-17, Plan 004 C05 review cap
+Updated: 2026-12-17, Plan 004 C02 review cap
 
 ## Where we are
 
-Plan 003 and [Plan 004](plans/004_docs-review.md) C01 (#55) are merged. C05 hit the independent review cap; C02 is still in progress at `ad9de94` on `feat/plan-004-c02-immutable-doc`.
+Plan 003 and [Plan 004](plans/004_docs-review.md) C01 (#55) are merged. C05 cleared independent review and awaits merge in #61. C02 reached the independent review cap.
 
 ## Prove it
 
 Run: `pnpm install --frozen-lockfile && pnpm check && pnpm build`
-Expect: 447 tests pass, 2 opt-in live tests skip, and the build emits `dist/`.
+Expect: 447 tests pass, 2 opt-in live tests skip, and the build emits `dist/`. On the C02 branch, the gate passed with 486 tests and the acceptance suite passed all 29.
 
 ## Active chunk
 
-C05 — Docs reviewer input, `feat/plan-004-c05-docs-selection` at `e6d30c1`. C05's 18 acceptance tests passed; the third review found that appending an agent decision row without a final newline still sends it to the docs reviewer (F7).
+C02 — Named immutable-doc check, `feat/plan-004-c02-immutable-doc` at `89c68d9`. F8: converting LF to CRLF inside a fenced code block produces a blocking finding even though the rendered Markdown is unchanged.
 
 ## Next action
 
-Confirm C05 should resume with F7, merge this handover, then run `execute-plan docs/plans/004_docs-review.md merge`.
+Confirm on this PR that C02 should resume with F8, merge this handover, then run `execute-plan docs/plans/004_docs-review.md`.
 
 ## Decisions not to reopen
 
@@ -33,7 +33,7 @@ Confirm C05 should resume with F7, merge this handover, then run `execute-plan d
 
 ## Open questions
 
-- Resume C05 with F7 after its review cap?
+- Resume C02 with F8 after its review cap?
 - **Agent decisions to confirm** (decision log, `agent (questionable)` rows of plan 003): notably `pr --create` exits 1 when it opens the PR at the round cap; every blocking `pr --create` run counts as a round, a reused one included; saved gate failures are reused on an unchanged diff; secret files and test-runner config are sensitive paths; this repo's gates are `pnpm check` only.
 - **Subscription terms** (roadmap): whether OpenCode Go and ChatGPT plans allow automated use in CI. Blocks the MVP GitHub Action.
 - **Repo-level config** (roadmap): if decided as leaning, the `[review]` table moves to user-level config. Don't build new code on `review.model` in `.spiral-review.toml`; the classifier is unaffected.
