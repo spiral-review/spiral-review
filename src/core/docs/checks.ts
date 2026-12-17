@@ -187,10 +187,19 @@ interface SourceEdit {
   value: string;
 }
 
+interface StatusEdit {
+  edit: SourceEdit;
+  cellSource: string;
+  column: number;
+  tableOffset: number;
+  rowOffset: number;
+  cellOffset: number | undefined;
+}
+
 function normalizeStatus(
   doc: ReturnType<typeof parseMarkdown>,
   source: string,
-): SourceEdit | undefined {
+): StatusEdit | undefined {
   // The ADR template places its metadata table directly after the title.
   const table = doc.tree.children.find(
     (node) => node.type !== "heading" || node.depth !== 1,
@@ -206,6 +215,11 @@ function normalizeStatus(
   const row = table.children[1];
   if (!row?.position) return;
   const { start, end } = row.position;
+  const tableOffset = table.position?.start.offset;
+  if (tableOffset === undefined || start.offset === undefined) return;
+  const status = row.children[column];
+  const statusStart = status?.children[0]?.position?.start.offset;
+  const statusEnd = status?.children.at(-1)?.position?.end.offset;
   const width = Math.max(
     row.children.length,
     table.children[0]?.children.length ?? 0,
@@ -227,11 +241,56 @@ function normalizeStatus(
     );
   }
   return {
-    line: start.line,
-    startColumn: start.column,
-    endColumn: end.column,
-    value: `|${cells.join("|")}|`,
+    edit: {
+      line: start.line,
+      startColumn: start.column,
+      endColumn: end.column,
+      value: `|${cells.join("|")}|`,
+    },
+    cellSource:
+      statusStart === undefined || statusEnd === undefined
+        ? ""
+        : source.slice(statusStart, statusEnd),
+    column,
+    tableOffset,
+    rowOffset: start.offset,
+    cellOffset: status?.position?.start.offset,
   };
+}
+
+function maskRenderedStatus(
+  doc: ReturnType<typeof parseMarkdown>,
+  status: StatusEdit,
+): boolean {
+  let table: Extract<HtmlChildren[number], { type: "element" }> | undefined;
+  visit(doc.rendered, "element", (node) => {
+    if (
+      node.tagName === "table" &&
+      node.position?.start.offset === status.tableOffset
+    )
+      table = node;
+  });
+  const body = table?.children.find(
+    (node) => node.type === "element" && node.tagName === "tbody",
+  );
+  if (body?.type !== "element") return false;
+  const row = body.children.find(
+    (node) =>
+      node.type === "element" &&
+      node.tagName === "tr" &&
+      node.position?.start.offset === status.rowOffset,
+  );
+  if (row?.type !== "element") return false;
+  const cell = row.children.filter((node) => node.type === "element")[
+    status.column
+  ];
+  if (
+    cell?.tagName !== "td" ||
+    cell.position?.start.offset !== status.cellOffset
+  )
+    return false;
+  cell.children = [];
+  return true;
 }
 
 function compactSource(
@@ -271,12 +330,15 @@ function immutableEdit(
   const head = parseMarkdown(after);
   const baseEdits: SourceEdit[] = [];
   const headEdits: SourceEdit[] = [];
+  let statusChange: { before: StatusEdit; after: StatusEdit } | undefined;
   if (policy === "adr") {
     const oldStatus = normalizeStatus(base, before);
     const newStatus = normalizeStatus(head, after);
     if (oldStatus && newStatus) {
-      baseEdits.push(oldStatus);
-      headEdits.push(newStatus);
+      baseEdits.push(oldStatus.edit);
+      headEdits.push(newStatus.edit);
+      if (oldStatus.cellSource !== newStatus.cellSource)
+        statusChange = { before: oldStatus, after: newStatus };
     }
   } else if (policy === "plan") {
     const oldItems = planChunkTasks(base, before);
@@ -375,6 +437,18 @@ function immutableEdit(
     if (next && heading.anchor !== next.anchor)
       return { side: "head", line: next.line };
   }
+  // Inline HTML can affect the document outside its Markdown table cell.
+  if (
+    statusChange &&
+    (!maskRenderedStatus(base, statusChange.before) ||
+      !maskRenderedStatus(head, statusChange.after) ||
+      !preservesHtmlChildren(
+        base.rendered.children,
+        head.rendered.children,
+        "exact",
+      ))
+  )
+    return { side: "head", line: statusChange.after.edit.line };
 }
 
 /** A whole-line deletion can shift an intact suffix up, even if an append follows it. */
@@ -513,12 +587,13 @@ function renderHtmlFragment(value: string) {
   }) as Extract<ReturnType<typeof raw>, { type: "root" }>;
 }
 
-type HtmlChildren = ReturnType<typeof renderHtmlFragment>["children"];
+type HtmlChildren = ReturnType<typeof parseMarkdown>["rendered"]["children"];
 
 /** An append can add siblings within an existing list or table. */
 function preservesHtmlChildren(
   before: HtmlChildren,
   after: HtmlChildren,
+  mode: "prefix" | "exact" = "prefix",
   literal = false,
 ): boolean {
   const content = (children: HtmlChildren) =>
@@ -529,7 +604,7 @@ function preservesHtmlChildren(
         );
   const old = content(before);
   const next = content(after);
-  if (literal && old.length !== next.length) return false;
+  if ((mode === "exact" || literal) && old.length !== next.length) return false;
   return old.every((node, index) => {
     const other = next[index];
     if (node.type !== other?.type) return false;
@@ -540,6 +615,7 @@ function preservesHtmlChildren(
         preservesHtmlChildren(
           node.children,
           other.children,
+          mode,
           literal || literalHtml.has(node.tagName),
         )
       );
@@ -629,9 +705,20 @@ function changedStructure(
       const change = changedStructure(child, next, boundary, preformatted);
       if (change) return change;
     }
-    const extra = newChildren[oldChildren.length]?.position?.start.line;
-    if (extra !== undefined && extra <= boundary)
-      return { ...edit, line: extra, endLine: extra };
+    const extra = newChildren[oldChildren.length];
+    const position = extra?.position;
+    if (position && position.start.line <= boundary) {
+      const { start, end } = position;
+      // Text after inline markup can begin at the preceding soft newline.
+      if (
+        extra.type === "text" &&
+        end.line > boundary &&
+        !preformatted.has(start.offset ?? -1) &&
+        /^[ \t\r\n]*$/.test(originalLines(extra.value, end.line - boundary))
+      )
+        return;
+      return { ...edit, line: start.line, endLine: start.line };
+    }
     return;
   }
   // The parser preserves code line endings, but rendered code normalizes them.

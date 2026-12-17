@@ -408,6 +408,41 @@ describe("immutable-doc", () => {
     ]);
   });
 
+  it("only exempts ADR status markup that stays inside its rendered cell", async () => {
+    const doc =
+      "# Decision\n\n| Date | Status | Reviewer |\n| --- | --- | --- |\n";
+    const changed = "docs/adr/ADR-002_work.md";
+    const shifted = "docs/adr/ADR-003_work.md";
+    const literal = "docs/adr/ADR-004_work.md";
+    const original = doc + "| Today | Proposed | Luca |\n";
+    commit({
+      [adr]: original,
+      [changed]: original,
+      [shifted]: original,
+      [literal]: original,
+    });
+    commit({
+      [adr]: doc + "| Today | <em>Accepted</em> | Luca |\n",
+      [changed]: doc + "| Today | Accepted</table> | Luca |\n",
+      [shifted]: doc + "| Today | Accepted</td><td> | Luca |\n",
+      [literal]: doc + "| Today | `Accepted</table>` | Luca |\n",
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      {
+        file: changed,
+        line: 5,
+        quote: "| Today | Accepted</table> | Luca |",
+        blocking: true,
+      },
+      {
+        file: shifted,
+        line: 5,
+        quote: "| Today | Accepted</td><td> | Luca |",
+        blocking: true,
+      },
+    ]);
+  });
+
   it("quotes the added blank line when its insertion splits a paragraph", async () => {
     const first = "First requirement.";
     const second = "Second requirement.";
@@ -452,6 +487,30 @@ describe("immutable-doc", () => {
     expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
       { file: plan, line: 3, quote: "Hello" },
       { file: prd, line: 0, quote: "x", cited: true, blocking: true },
+    ]);
+  });
+
+  it("allows soft-line appends after inline markup but blocks a new hard break", async () => {
+    const link = "docs/prd/002_link.md";
+    const code = "docs/prd/003_code.md";
+    const hardBreak = "docs/prd/004_hard_break.md";
+    const emphasis = "Keep **the original requirement**";
+    const linked = "Read [the requirement](/requirements)";
+    const codeSpanned = "Run `pnpm check`";
+    commit({
+      [prd]: emphasis + "\n",
+      [link]: linked + "\n",
+      [code]: codeSpanned + "\n",
+      [hardBreak]: emphasis + "\n",
+    });
+    commit({
+      [prd]: emphasis + "\nAdd guidance.\n",
+      [link]: linked + "\nAdd guidance.\n",
+      [code]: codeSpanned + "\n**Add guidance.**\n",
+      [hardBreak]: emphasis + "  \nAdd guidance.\n",
+    });
+    expect(runDocsChecks(checkInput(await snapshots()))).toMatchObject([
+      { file: hardBreak, line: 1, quote: emphasis + "  ", blocking: true },
     ]);
   });
 

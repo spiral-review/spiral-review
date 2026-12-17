@@ -37,7 +37,7 @@ interface MarkdownLink extends SourceLines {
 
 interface ParsedMarkdown {
   tree: Root;
-  rendered: ReturnType<typeof raw>;
+  rendered: Extract<ReturnType<typeof raw>, { type: "root" }>;
   headings: MarkdownHeading[];
   /** Heading slugs and explicit HTML IDs, mapped to their first source line. */
   anchors: ReadonlyMap<string, number>;
@@ -217,7 +217,10 @@ export function parseMarkdown(source: string): ParsedMarkdown {
   });
   // Parse the whole rendered tree so inline HTML fragments share their real
   // nesting. Match opening tags back to the tokenizer's attribute ranges.
-  const rendered = raw(projected, { file: new VFile(source) });
+  // `raw` preserves the input root for a Markdown document.
+  const rendered = raw(projected, {
+    file: new VFile(source),
+  }) as ParsedMarkdown["rendered"];
   const slugger = new GithubSlugger();
   const headings: MarkdownHeading[] = [];
   const anchors = new Map<string, number>();
