@@ -7,6 +7,7 @@ export type GitRunner = (
   args: readonly string[],
   cwd: string,
   input?: string,
+  env?: NodeJS.ProcessEnv,
 ) => Promise<Buffer>;
 
 export class GitError extends Error {
@@ -90,9 +91,14 @@ const PATCH = [
   "--dst-prefix=b/",
 ];
 
-export const runGit: GitRunner = (args, cwd, input) =>
+export const runGit: GitRunner = (
+  args,
+  cwd,
+  input,
+  environment = process.env,
+) =>
   new Promise((resolve, reject) => {
-    const env = { ...process.env };
+    const env = { ...environment };
     delete env.GIT_EXTERNAL_DIFF;
     delete env.GIT_DIFF_OPTS;
     const proc = spawn("git", [...CONFIG, ...args], { cwd, env });
@@ -113,6 +119,42 @@ export const runGit: GitRunner = (args, cwd, input) =>
     });
     proc.stdin.end(input);
   });
+
+/** Discover the repository and index from cwd while keeping the caller's replacement-ref policy. */
+export async function gitForWorktree(
+  cwd: string,
+  git: GitRunner = runGit,
+): Promise<GitRunner> {
+  const environment = { ...process.env };
+  // Only `git config` would consult this file; object reads use the normal config stack.
+  delete environment.GIT_CONFIG;
+  const [local, replaceRefs] = await Promise.all([
+    git(["rev-parse", "--local-env-vars"], cwd),
+    git(
+      [
+        "config",
+        "--type=bool",
+        "--default=true",
+        "--get",
+        "core.useReplaceRefs",
+      ],
+      cwd,
+      undefined,
+      environment,
+    ),
+  ]);
+  const localVars = new Set(local.toString().trim().split(/\r?\n/));
+  localVars.delete("GIT_NO_REPLACE_OBJECTS");
+  localVars.delete("GIT_REPLACE_REF_BASE");
+  const env = Object.fromEntries(
+    Object.entries(environment).filter(
+      ([key]) => !localVars.has(key.toUpperCase()),
+    ),
+  );
+  const config = `core.useReplaceRefs=${replaceRefs.toString().trim()}`;
+  return (args, directory, input) =>
+    git(["-c", config, ...args], directory, input, env);
+}
 
 const text = async (git: GitRunner, cwd: string, ...args: string[]) =>
   (await git(args, cwd)).toString().trim();

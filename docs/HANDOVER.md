@@ -4,12 +4,12 @@ Updated: 2026-12-17, Plan 004 C02 review cap
 
 ## Where we are
 
-Plan 003 and [Plan 004](plans/004_docs-review.md) C01 (#55) are merged. C05 cleared independent review and awaits merge in #61. C02 reached the independent review cap.
+Plan 003 and [Plan 004](plans/004_docs-review.md) C01 (#55) and C05 (#61) are merged. C02 reached the independent review cap.
 
 ## Prove it
 
 Run: `pnpm install --frozen-lockfile && pnpm check && pnpm build`
-Expect: 447 tests pass, 2 opt-in live tests skip, and the build emits `dist/`. On the C02 branch, the gate passed with 486 tests and the acceptance suite passed all 29.
+Expect: 471 tests pass, 2 opt-in live tests skip, and the build emits `dist/`. On the C02 branch, the gate passed with 486 tests and the acceptance suite passed all 29.
 
 ## Active chunk
 
@@ -17,7 +17,7 @@ C02 — Named immutable-doc check, `feat/plan-004-c02-immutable-doc` at `89c68d9
 
 ## Next action
 
-Confirm on this PR that C02 should resume with F8, merge this handover, then run `execute-plan docs/plans/004_docs-review.md`.
+The [owner confirmed](https://github.com/spiral-review/spiral-review/pull/62#issuecomment-7800644573) resuming C02 with F8. After merging this handover, run `execute-plan docs/plans/004_docs-review.md`.
 
 ## Decisions not to reopen
 
@@ -33,7 +33,6 @@ Confirm on this PR that C02 should resume with F8, merge this handover, then run
 
 ## Open questions
 
-- Resume C02 with F8 after its review cap?
 - **Agent decisions to confirm** (decision log, `agent (questionable)` rows of plan 003): notably `pr --create` exits 1 when it opens the PR at the round cap; every blocking `pr --create` run counts as a round, a reused one included; saved gate failures are reused on an unchanged diff; secret files and test-runner config are sensitive paths; this repo's gates are `pnpm check` only.
 - **Subscription terms** (roadmap): whether OpenCode Go and ChatGPT plans allow automated use in CI. Blocks the MVP GitHub Action.
 - **Repo-level config** (roadmap): if decided as leaning, the `[review]` table moves to user-level config. Don't build new code on `review.model` in `.spiral-review.toml`; the classifier is unaffected.

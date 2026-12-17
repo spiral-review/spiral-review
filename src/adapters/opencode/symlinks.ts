@@ -1,26 +1,21 @@
 // OpenCode checks `read` permissions on the lexical path relative to the session directory, so a symlink
 // would get around the .env and external-directory rules. Deny reading through every symlink git can see
 // (tracked or untracked, not ignored) in the worktree.
-import { execFile } from "node:child_process";
 import { lstat } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
-import { promisify } from "node:util";
+import { gitForWorktree } from "../../core/git.js";
 import type { PermissionRule } from "./api.js";
 
-const run = promisify(execFile);
-
-async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await run("git", args, {
-    cwd,
-    maxBuffer: 256 * 1024 * 1024,
-  });
-  return stdout;
-}
-
 export async function symlinkRules(cwd: string): Promise<PermissionRule[]> {
-  const top = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
+  const git = await gitForWorktree(cwd);
+  const top = (await git(["rev-parse", "--show-toplevel"], cwd))
+    .toString()
+    .trim();
   const list = async (args: string[]) =>
-    (await git(top, ["ls-files", "-z", ...args])).split("\0").filter(Boolean);
+    (await git(["ls-files", "-z", ...args], top))
+      .toString()
+      .split("\0")
+      .filter(Boolean);
   const tracked = (await list(["-s"]))
     .filter((entry) => entry.startsWith("120000 "))
     .map((entry) => entry.slice(entry.indexOf("\t") + 1));
