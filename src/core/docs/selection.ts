@@ -11,7 +11,14 @@ import { tmpdir } from "node:os";
 import { dirname, join, posix, relative, sep } from "node:path";
 import { ConfigError, DEFAULT_INSTRUCTIONS, type Config } from "../config.js";
 import { isRepoPath } from "../findings.js";
-import { GitError, runGit, type BranchDiff, type GitRunner } from "../git.js";
+import {
+  GitError,
+  gitForWorktree,
+  runGit,
+  type BranchDiff,
+  type ChangedFile,
+  type GitRunner,
+} from "../git.js";
 import {
   ADRS,
   DECISION_LOG,
@@ -35,60 +42,67 @@ export interface DocsSelection {
   readonly bytes: number;
   readonly included: readonly { path: string; loop: Loop }[];
   readonly omitted: readonly { path: string; reason: LeftOutReason }[];
+  readonly parentPrds: readonly string[];
   /** Counts model-eligible docs; exemptions and configured skips are outside the total. */
   readonly coverage: CodeCoverage;
 }
 
-/** Selects whole docs patches using the per-file facts from `kindAndLoop`. */
+type DocsFile = SelectFile & Pick<ChangedFile, "before" | "after">;
+
+/** Selects whole docs patches using `kindAndLoop` facts for the same files, in input order. */
 export function selectDocs(
-  files: readonly SelectFile[],
+  files: readonly DocsFile[],
   classified: readonly FileLoop[],
   config: Pick<Config, "review" | "skip">,
 ): DocsSelection {
-  const patches = new Map(files.map((file) => [file.path, file.diff]));
+  if (files.length !== classified.length)
+    throw new Error("docs patches and classifications have different lengths");
   const omitted: { path: string; reason: LeftOutReason }[] = [];
-  const candidates = classified.flatMap(
-    ({ path, oldPath, docs, boxOnly, agentRowsOnly, loop }) => {
-      if (!docs || boxOnly || agentRowsOnly) return [];
-      const paths = oldPath === undefined ? [path] : [path, oldPath];
-      const reason = paths.every(isLockfile)
-        ? "lockfile"
-        : paths.every(isGenerated)
-          ? "generated"
-          : paths.every((p) => isSkipped(p, config.skip))
-            ? "skipped"
-            : undefined;
-      if (reason !== undefined) {
-        omitted.push({ path, reason });
-        return [];
-      }
-      const diff = patches.get(path);
-      if (diff === undefined) throw new Error(`missing docs patch: ${path}`);
-      return [{ path, loop, diff, bytes: Buffer.byteLength(diff, "utf8") }];
-    },
-  );
+  const candidates = files.flatMap((file, index) => {
+    const { path, oldPath, diff } = file;
+    const facts = classified[index];
+    if (facts?.path !== path || facts.oldPath !== oldPath)
+      throw new Error(`missing or out-of-order docs classification: ${path}`);
+    const { docs, boxOnly, agentRowsOnly, loop } = facts;
+    if (!docs || boxOnly || agentRowsOnly) return [];
+    const paths = oldPath === undefined ? [path] : [path, oldPath];
+    const reason = paths.every(isLockfile)
+      ? "lockfile"
+      : paths.every(isGenerated)
+        ? "generated"
+        : paths.every((p) => isSkipped(p, config.skip))
+          ? "skipped"
+          : undefined;
+    if (reason !== undefined) {
+      omitted.push({ path, reason });
+      return [];
+    }
+    return [{ file, loop, bytes: Buffer.byteLength(diff, "utf8") }];
+  });
   const max = config.review.maxDiffBytes;
   const whole = candidates.reduce((n, file) => n + file.bytes, 0) <= max;
   const ordered = whole
     ? candidates
     : priority.flatMap((loop) => candidates.filter((f) => f.loop === loop));
-  const included: { path: string; loop: Loop }[] = [];
-  const patchesInOrder: string[] = [];
+  const included: typeof candidates = [];
   let bytes = 0;
-  for (const file of ordered) {
-    if (bytes + file.bytes > max) {
-      omitted.push({ path: file.path, reason: "over max_diff_bytes" });
+  for (const candidate of ordered) {
+    if (bytes + candidate.bytes > max) {
+      omitted.push({
+        path: candidate.file.path,
+        reason: "over max_diff_bytes",
+      });
       continue;
     }
-    included.push({ path: file.path, loop: file.loop });
-    patchesInOrder.push(file.diff);
-    bytes += file.bytes;
+    included.push(candidate);
+    bytes += candidate.bytes;
   }
   return {
-    diff: patchesInOrder.join(""),
+    diff: included.map(({ file }) => file.diff).join(""),
     bytes,
-    included,
+    included: included.map(({ file, loop }) => ({ path: file.path, loop })),
     omitted,
+    parentPrds: parentPrds(included.map(({ file }) => file)),
     coverage: {
       reviewed: included.length,
       total: candidates.length,
@@ -118,14 +132,9 @@ function isSnapshotPath(path: string): boolean {
   );
 }
 
-function parentPrds(
-  branch: Pick<BranchDiff, "files">,
-  selection: DocsSelection,
-): Set<string> {
-  const included = new Set(selection.included.map((f) => f.path));
+function parentPrds(files: readonly DocsFile[]): string[] {
   const parents = new Set<string>();
-  for (const file of branch.files) {
-    if (!included.has(file.path)) continue;
+  for (const file of files) {
     for (const [path, text] of [
       [file.oldPath ?? file.path, file.before],
       [file.path, file.after],
@@ -148,7 +157,7 @@ function parentPrds(
       }
     }
   }
-  return parents;
+  return [...parents];
 }
 
 async function committedInstructions(
@@ -318,7 +327,7 @@ type DocsInput = Pick<
 /** Gives a reviewer a temporary checkout of the captured head, even when the branch moves. */
 export async function withDocsReviewInput<T>(
   cwd: string,
-  branch: Pick<BranchDiff, "head" | "files">,
+  branch: Pick<BranchDiff, "head">,
   selection: DocsSelection,
   config: Pick<Config, "instructions" | "review">,
   review: (input: DocsInput) => Promise<T>,
@@ -326,10 +335,11 @@ export async function withDocsReviewInput<T>(
 ): Promise<T> {
   const model = config.review.model;
   if (model === undefined) throw new ConfigError("review.model is not set");
+  const snapshotGit = await gitForWorktree(cwd, git);
   const temp = await mkdtemp(join(tmpdir(), "spiral-docs-"));
   try {
     const snapshot = join(await realpath(temp), "head");
-    await git(
+    await snapshotGit(
       [
         "worktree",
         "add",
@@ -342,8 +352,12 @@ export async function withDocsReviewInput<T>(
       cwd,
     );
     try {
-      const tracked = await populateSnapshot(snapshot, branch.head, git);
-      const parents = parentPrds(branch, selection);
+      const tracked = await populateSnapshot(
+        snapshot,
+        branch.head,
+        snapshotGit,
+      );
+      const parents = new Set(selection.parentPrds);
       const context = await Promise.all(
         [...tracked]
           .filter(([path]) => parents.has(path) || matchesAny(path, CONTEXT))
@@ -384,9 +398,10 @@ export async function withDocsReviewInput<T>(
       });
     } finally {
       // Cleanup must not discard the result or a ReviewerError carrying usage.
-      await git(["worktree", "remove", "--force", "--", snapshot], cwd).catch(
-        () => undefined,
-      );
+      await snapshotGit(
+        ["worktree", "remove", "--force", "--", snapshot],
+        cwd,
+      ).catch(() => undefined);
     }
   } finally {
     await rm(temp, { recursive: true, force: true }).catch(() => undefined);

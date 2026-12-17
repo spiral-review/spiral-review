@@ -11,7 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { symlinkRules } from "../../adapters/opencode/symlinks.js";
 import { parseConfig } from "../config.js";
 import { branchDiff } from "../git.js";
 import { kindAndLoop } from "../loops.js";
@@ -214,6 +215,23 @@ it("exempts an agent append to a decision table without a final newline", () => 
   expect(select([change(`${after}\n`)]).included).toEqual([
     { path: "docs/decisions.md", loop: "feature" },
   ]);
+});
+
+it("exempts an appended agent row without a final newline", () => {
+  const before = "| Decision | Made By |\n| --- | --- |\n| Old | owner |\n";
+  const change = (after: string) => ({
+    ...file("docs/decisions.md"),
+    before,
+    after,
+  });
+  expect(select([change(`${before}| New | agent |`)]).included).toEqual([]);
+  expect(select([change(`${before}| New | owner |`)]).included).toEqual([
+    { path: "docs/decisions.md", loop: "feature" },
+  ]);
+  expect(
+    select([{ ...change(`${before}| New | agent |`), before: `${before}\n` }])
+      .included,
+  ).toEqual([{ path: "docs/decisions.md", loop: "feature" }]);
 });
 
 it("reviews replacements encoded as Markdown character references", () => {
@@ -435,6 +453,63 @@ it("reads committed instructions through an in-repo directory symlink only", () 
     ).rejects.toThrow("must resolve to a committed file in the repo");
   }));
 
+it("keeps the caller's alternate index intact and uses the snapshot index", () =>
+  inRepo(async (repo, git, write, commit) => {
+    write("README.md", "base\n");
+    write(".gitignore", "hidden.md\n");
+    commit("base");
+    git("switch", "-qc", "feature");
+    write("README.md", "head\n");
+    symlinkSync("README.md", join(repo, "hidden.md"));
+    git("add", "-f", "hidden.md");
+    commit("update docs");
+    const branch = await branchDiff(repo, { base: "main" });
+    const config = parseConfig("[review]\nmodel = 'p/m'");
+    const docs = selectDocs(
+      branch.files,
+      kindAndLoop(branch.files, config.tiers).files,
+      config,
+    );
+    const index = join(repo, ".git", "alternate-index");
+    vi.stubEnv("GIT_INDEX_FILE", index);
+    try {
+      git("read-tree", "main");
+      write("staged.txt", "staged in the caller's alternate index\n");
+      git("add", "staged.txt");
+      const before = readFileSync(index);
+      const { snapshotPaths, rules } = await withDocsReviewInput(
+        repo,
+        branch,
+        docs,
+        config,
+        async (input) => {
+          const env = { ...process.env };
+          delete env.GIT_INDEX_FILE;
+          return {
+            snapshotPaths: execFileSync("git", ["ls-files", "-z"], {
+              cwd: input.cwd,
+              env,
+              encoding: "utf8",
+            }),
+            rules: await symlinkRules(input.cwd),
+          };
+        },
+      );
+      expect(git("diff", "--cached", "--name-only")).toBe(
+        "README.md\nhidden.md\nstaged.txt",
+      );
+      expect(readFileSync(index)).toEqual(before);
+      expect(snapshotPaths).toBe(".gitignore\0README.md\0hidden.md\0");
+      expect(rules).toContainEqual({
+        action: "read",
+        resource: "hidden.md",
+        effect: "deny",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }));
+
 it("points reviewers to the committed target of an AGENTS.md symlink", () =>
   inRepo(async (repo, _git, write, commit) => {
     write("rules/project.md", "Committed agent context\n");
@@ -621,3 +696,61 @@ it("preserves distinct non-UTF-8 POSIX paths when reviewing a docs patch", () =>
       return Promise.resolve();
     });
   }));
+
+it.skipIf(sep !== "/")(
+  "keeps distinct docs patches and parent PRDs when paths decode identically",
+  () =>
+    inRepo(async (repo, git, write, commit) => {
+      const rawPath = (byte: number) =>
+        Buffer.concat([
+          Buffer.from(`${repo}/docs/plans/plan-`),
+          Buffer.from([byte]),
+          Buffer.from(".md"),
+        ]);
+      mkdirSync(join(repo, "docs/plans"), { recursive: true });
+      for (const byte of [0xfe, 0xff]) {
+        write(`docs/prd/${String(byte)}.md`, `# PRD ${String(byte)}\n`);
+        writeFileSync(rawPath(byte), `# Before ${String(byte)}\n`);
+      }
+      commit("base");
+      git("switch", "-qc", "feature");
+      for (const byte of [0xfe, 0xff]) {
+        writeFileSync(
+          rawPath(byte),
+          `# After ${String(byte)}\n\n[Parent](../prd/${String(byte)}.md)\n`,
+        );
+      }
+      commit("update both plans");
+      const branch = await branchDiff(repo, { base: "main" });
+      const config = parseConfig("[review]\nmodel = 'p/m'");
+      const classified = kindAndLoop(branch.files, config.tiers).files;
+      expect(branch.files.map(({ path }) => path)).toEqual([
+        "docs/plans/plan-�.md",
+        "docs/plans/plan-�.md",
+      ]);
+      expect(selectDocs(branch.files, classified, config)).toMatchObject({
+        diff: branch.diff,
+        bytes: Buffer.byteLength(branch.diff),
+        coverage: { reviewed: 2, total: 2, partial: false },
+      });
+
+      const first = branch.files[0]?.diff ?? "";
+      const bounded = {
+        ...config,
+        review: { ...config.review, maxDiffBytes: Buffer.byteLength(first) },
+      };
+      const limited = selectDocs(branch.files, classified, bounded);
+      expect(limited).toMatchObject({
+        diff: first,
+        coverage: { reviewed: 1, total: 2, partial: true },
+        omitted: [
+          { path: "docs/plans/plan-�.md", reason: "over max_diff_bytes" },
+        ],
+      });
+      await withDocsReviewInput(repo, branch, limited, bounded, (input) => {
+        expect(input.instructions).toContain("docs/prd/254.md");
+        expect(input.instructions).not.toContain("docs/prd/255.md");
+        return Promise.resolve();
+      });
+    }),
+);

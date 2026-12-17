@@ -7,6 +7,7 @@ export type GitRunner = (
   args: readonly string[],
   cwd: string,
   input?: string,
+  env?: NodeJS.ProcessEnv,
 ) => Promise<Buffer>;
 
 export class GitError extends Error {
@@ -90,9 +91,14 @@ const PATCH = [
   "--dst-prefix=b/",
 ];
 
-export const runGit: GitRunner = (args, cwd, input) =>
+export const runGit: GitRunner = (
+  args,
+  cwd,
+  input,
+  environment = process.env,
+) =>
   new Promise((resolve, reject) => {
-    const env = { ...process.env };
+    const env = { ...environment };
     delete env.GIT_EXTERNAL_DIFF;
     delete env.GIT_DIFF_OPTS;
     const proc = spawn("git", [...CONFIG, ...args], { cwd, env });
@@ -113,6 +119,25 @@ export const runGit: GitRunner = (args, cwd, input) =>
     });
     proc.stdin.end(input);
   });
+
+/** Run Git against the repository discovered from cwd, without the caller's repository overrides. */
+export async function gitForWorktree(
+  cwd: string,
+  git: GitRunner = runGit,
+): Promise<GitRunner> {
+  const localVars = new Set(
+    (await git(["rev-parse", "--local-env-vars"], cwd))
+      .toString()
+      .trim()
+      .split(/\r?\n/),
+  );
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([key]) => !localVars.has(key.toUpperCase()),
+    ),
+  );
+  return (args, directory, input) => git(args, directory, input, env);
+}
 
 const text = async (git: GitRunner, cwd: string, ...args: string[]) =>
   (await git(args, cwd)).toString().trim();

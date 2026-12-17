@@ -308,14 +308,15 @@ function decisionLogEdit(before: string, after: string): string | undefined {
   const added = a.last.end - end;
   const beforeSuffix = b.content.slice(end);
   const afterSuffix = a.content.slice(a.last.end);
-  // The split's final empty entry can be the new row's line terminator.
-  const endsWithAppendedNewline =
-    beforeSuffix.length === 0 && same(afterSuffix, [JSON.stringify("")]);
+  // An appended row at EOF can end with or without a line terminator.
+  const atEnd = (suffix: readonly string[]) =>
+    suffix.length === 0 || same(suffix, [JSON.stringify("")]);
   if (
     added <= 0 ||
     a.last.start !== b.last.start ||
     !same(a.content.slice(0, end), b.content.slice(0, end)) ||
-    (!same(afterSuffix, beforeSuffix) && !endsWithAppendedNewline)
+    (!same(afterSuffix, beforeSuffix) &&
+      !(atEnd(beforeSuffix) && atEnd(afterSuffix)))
   )
     return "changes text outside the table";
 
